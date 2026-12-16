@@ -2,8 +2,8 @@ name: 挂刀采样
 
 on:
   schedule:
-    # GitHub Actions 的 cron 用 UTC。*/15 * * * * = 全天 24 小时每 15 分钟一轮（96 轮/日）
-    - cron: "*/15 * * * *"
+    # GitHub Actions 的 cron 用 UTC。每小时 5/20/35/50 分各一轮 = 每 15 分钟一次，刻意错开整点（整点最容易被延迟/丢）
+    - cron: "5-59/15 * * * *"
   workflow_dispatch:
     inputs:
       test_push:
