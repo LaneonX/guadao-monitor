@@ -14,13 +14,16 @@
 | `price_history.csv` | 自有价格轨迹（脚本同目录） |
 | `data/` | 每日快照 / 近失 / 漏斗 / 成交跟踪 / 近失跟踪 / 自检（脚本 `snapshot_dir`） |
 | `build_site.py` | 用 `data/` 最新一轮生成 `docs/index.html` 与 `docs/state.json` |
+| `gate.py` | 采样节拍闸：按「静默时段 + 今日事件段位」决定这一 tick 要不要真的采样 |
 | `docs/` | GitHub Pages 站点根目录（手机看板，只读，noindex） |
-| `.github/workflows/sample.yml` | 采样任务：checkout → 采样 → 生成看板 → 提交回 main |
+| `.github/workflows/sample.yml` | 采样任务：checkout → 节拍闸 → 采样 → 看板 → 记时间 → 提交回 main |
 
-## 运行节奏
+## 运行节奏（用户 2026-12-08 / 12-16 定）
 
-- `cron: "5-59/15 * * * *"`（UTC）＝ 北京时间全天 24 小时、每 15 分钟一轮（每小时 05/20/35/50 分，错开整点降低被延迟/丢弃概率）。
-- GitHub 的定时任务不保证踩点，高负载时会延迟几分钟到十几分钟；`concurrency` 已设成串行，不会并发写数据。
+- **静默时段**：北京时间 23:00–次日 08:00 不采样；采样窗 08:00–23:00。
+- **频率按今日事件段位**（`events_extra.json` 的 `windows.level`）：S / A 段每 5 分钟；B 段每 30 分钟；C / D 段每 60 分钟；未入任何时段窗按 A 档。
+- workflow 的 `cron: "2-59/5 0-14 * * *"`（UTC）只是每 5 分钟醒一次的 tick；真正是否采样由 `gate.py` 用 `.last_sample` 判断（cron 延迟不会连采）。跳过时只跑一个 10 秒的闸门 step。
+- GitHub 的定时任务不保证踩点，高负载时会延迟，5 分钟 tick 偶有被丢；`concurrency` 已设成串行，不会并发写数据。
 - 跑完即 commit + push（`GITHUB_TOKEN`，`permissions: contents: write`）；看板由 `docs/` 发布。
 
 ## 需要的仓库 Secrets

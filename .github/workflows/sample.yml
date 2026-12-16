@@ -2,8 +2,10 @@ name: 挂刀采样
 
 on:
   schedule:
-    # GitHub Actions 的 cron 用 UTC。每小时 5/20/35/50 分各一轮 = 每 15 分钟一次，刻意错开整点（整点最容易被延迟/丢）
-    - cron: "5-59/15 * * * *"
+    # 每 5 分钟 tick 一次（UTC 00:02–14:57 = 北京时间 08:02–22:57），避开整点。
+    # 这一 tick 是否真的采样，由 gate.py 按「今日事件段位」判定：
+    #   S/A → 5 分钟，B → 30 分钟，C/D → 60 分钟；23:00–次日 08:00 不采样。
+    - cron: "2-59/5 0-14 * * *"
   workflow_dispatch:
     inputs:
       test_push:
@@ -36,16 +38,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 跑一轮采样
+      - name: 判断本轮要不要采样（静默时段 + 今日段位频率）
+        id: gate
         if: ${{ inputs.test_push != true }}
+        run: python gate.py
+
+      - name: 跑一轮采样
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
         run: python 挂刀监控.py --once
 
       - name: 生成静态看板
-        if: ${{ inputs.test_push != true }}
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
         run: python build_site.py
 
+      - name: 记下本轮采样时间
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
+        run: python gate.py --mark
+
       - name: 提交数据与看板
-        if: ${{ inputs.test_push != true }}
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
