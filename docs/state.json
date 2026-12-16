@@ -1,7 +1,7 @@
 {
  "snapshot_file": "快照_2026-12-16.csv",
  "snapshot_time": "2026-12-16 21:53:12",
- "age_min": 1,
+ "age_min": 36,
  "rows_total": 12,
  "grade_count": {
   "S": 0,
@@ -35,5 +35,5 @@
   "hit_rate": 92.3,
   "avg_ret": 38.1
  },
- "now": "12-16 21:54:33"
+ "now": "12-16 22:29:33"
 }

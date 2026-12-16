@@ -178,7 +178,12 @@ a{color:#7dd3fc;text-decoration:none}
 const D=__STATE_JSON__;
 (function(){
   document.getElementById('sub').textContent=`数据时间 ${D.snapshot_time} · 共 ${D.rows_total} 条 · 页面生成于 ${D.now}`;
-  const age=D.age_min, stale=document.getElementById('stale');
+  let age=null;
+  if(D.snapshot_time && D.snapshot_time!=='—'){
+    const t=Date.parse(D.snapshot_time.replace(' ','T')+'+08:00');
+    if(!isNaN(t)) age=Math.round((Date.now()-t)/60000);
+  }
+  const stale=document.getElementById('stale');
   if(age===null){stale.innerHTML='<span class="dot" style="background:#ef4444"></span>没有数据文件';}
   else if(age<=30){stale.innerHTML=`<span class="dot" style="background:#22c55e"></span>数据新鲜（${age} 分钟前）`;}
   else if(age<=90){stale.innerHTML=`<span class="dot" style="background:#f59e0b"></span>稍旧（${age} 分钟前）`;}
