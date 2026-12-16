@@ -1,0 +1,62 @@
+name: 挂刀采样
+
+on:
+  schedule:
+    # GitHub Actions 的 cron 用 UTC。*/15 * * * * = 全天 24 小时每 15 分钟一轮（96 轮/日）
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_push:
+        description: "只发一条 Bark 测试推送（不跑采样、不改数据）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: guadao-sample
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  PYTHONIOENCODING: utf-8
+  SMIS_SIGN_KEY: ${{ secrets.SMIS_SIGN_KEY }}
+  SMIS_AUTH2: ${{ secrets.SMIS_AUTH2 }}
+  BARK_URL: ${{ secrets.BARK_URL }}
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 跑一轮采样
+        if: ${{ inputs.test_push != true }}
+        run: python 挂刀监控.py --once
+
+      - name: 生成静态看板
+        if: ${{ inputs.test_push != true }}
+        run: python build_site.py
+
+      - name: 提交数据与看板
+        if: ${{ inputs.test_push != true }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "本轮无变化"
+          else
+            git commit -m "data: 采样 $(date '+%Y-%m-%d %H:%M')"
+            git push
+          fi
+
+      - name: Bark 测试推送
+        if: ${{ inputs.test_push == true }}
+        run: python 挂刀监控.py --test

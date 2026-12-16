@@ -1,0 +1,274 @@
+{
+  "filter": {
+    "platforms": [
+      "buff",
+      "uuyp",
+      "c5",
+      "eco"
+    ],
+    "games": [
+      "cs2",
+      "dota2"
+    ],
+    "min_price": 2.0,
+    "max_price": 100.0,
+    "min_steam_volume": 80,
+    "week_change_min": -5.0,
+    "week_change_max": 5.0,
+    "ratio_min": 0.6,
+    "ratio_max": 0.76,
+    "max_spread_pct": 20.0,
+    "fresh_minutes": 30
+  },
+  "rules": {
+    "alert_ratio_max": 0.76,
+    "min_score": 65.0,
+    "b_score": 50.0,
+    "risk_p30": 20.0,
+    "risk_p30_low": -25.0,
+    "risk_p15": -18.0,
+    "risk_pos_max": 85.0,
+    "s_score": 75.0,
+    "s_ratio_max": 0.73,
+    "s_spread_max": 16.0,
+    "s_abs_spread_max": 0,
+    "s_inv_days_fast": 7,
+    "s_p3_max": 6,
+    "risk_ask_rise": 10.0,
+    "risk_spread_widen": 8.0,
+    "risk_cushion": 0.45,
+    "risk_p1_jump": 3.0,
+    "risk_p1_gap": 4.0,
+    "risk_p3_hot": 10.0,
+    "risk_p1_fall": -2.0,
+    "risk_p1_exclude": 15.0,
+    "min_price_alert": 0,
+    "dedupe_hours": 12,
+    "notify_only_grade": [
+      "S"
+    ],
+    "exit_ratio_cap": 0.8,
+    "quote_offset_pct": 1.0,
+    "exit_days_default": 8,
+    "exit_days": {
+      "sticker": 7,
+      "case": 8
+    }
+  },
+  "runtime": {
+    "interval_seconds": 240,
+    "notify": true,
+    "max_pages": 3,
+    "day1_abs_max": 4.0,
+    "snapshot_enabled": true,
+    "snapshot_interval_minutes": 0,
+    "snapshot_dir": "data",
+    "day1_soft_max": 2.0
+  },
+  "event_guard": {
+    "enabled": true,
+    "lead_days": 14,
+    "tail_days": 7,
+    "hint_days": 30,
+    "downgrade": true,
+    "auto_sync": true
+  },
+  "events": [
+    {
+      "name": "Steam 冬季特卖",
+      "start": "2026-12-18",
+      "end": "2027-01-05",
+      "lead": 14,
+      "tail": 7,
+      "buy_risk": true,
+      "affects": [
+        "sticker",
+        "case",
+        "capsule",
+        "souvenir",
+        "skin",
+        "immortal",
+        "dota2"
+      ],
+      "note": "第三方回补潮推高平台价、Steam 侧同步走弱，7 天冷却易整体落在促内"
+    },
+    {
+      "name": "PGL 新加坡 Major",
+      "start": "2026-11-24",
+      "end": "2026-12-13",
+      "lead": 7,
+      "tail": 3,
+      "buy_risk": false,
+      "affects": [
+        "case",
+        "sticker"
+      ],
+      "note": "赛事托举箱子需求、Steam 价偏高，买入性价比下降、卖出相对有利",
+      "sell_window": true
+    },
+    {
+      "name": "Steam 春季特卖",
+      "start": "2027-03-19",
+      "end": "2027-03-26",
+      "lead": 14,
+      "tail": 7,
+      "buy_risk": true,
+      "affects": [
+        "sticker",
+        "case",
+        "capsule",
+        "souvenir",
+        "skin",
+        "immortal",
+        "dota2"
+      ],
+      "note": "大促窗口，同冬促逻辑"
+    },
+    {
+      "name": "Steam 夏季特卖",
+      "start": "2027-06-25",
+      "end": "2027-07-09",
+      "lead": 14,
+      "tail": 7,
+      "buy_risk": true,
+      "affects": [
+        "sticker",
+        "case",
+        "capsule",
+        "souvenir",
+        "skin",
+        "immortal",
+        "dota2"
+      ],
+      "note": "大促窗口，同冬促逻辑"
+    }
+  ],
+  "category": {
+    "rules": {
+      "sticker": {
+        "max_inv_days": 10,
+        "max_spread_pct": 8,
+        "max_grade": "A"
+      },
+      "case": {
+        "max_inv_days": 30,
+        "max_spread_pct": 12,
+        "max_grade": "S"
+      },
+      "capsule": {
+        "max_inv_days": 20,
+        "max_spread_pct": 10,
+        "max_grade": "A"
+      },
+      "souvenir": {
+        "max_inv_days": 20,
+        "max_spread_pct": 10,
+        "max_grade": "A"
+      },
+      "skin": {
+        "max_inv_days": 15,
+        "max_spread_pct": 10,
+        "max_grade": "A"
+      },
+      "immortal": {
+        "max_inv_days": 20,
+        "max_spread_pct": 12,
+        "max_grade": "A"
+      },
+      "dota2": {
+        "max_inv_days": 20,
+        "max_spread_pct": 16,
+        "max_grade": "S"
+      }
+    },
+    "enabled": false
+  },
+  "liquidity": {
+    "warn_inv_days": 30,
+    "deny_inv_days": 90,
+    "warn_spread_pct": 8
+  },
+  "spread_tiers": [
+    {
+      "max_price": 10,
+      "spread": 30
+    },
+    {
+      "max_price": 30,
+      "spread": 22
+    },
+    {
+      "max_price": null,
+      "spread": 15
+    }
+  ],
+  "near_miss": {
+    "enabled": true,
+    "max_rows": 60,
+    "score_floor": 45,
+    "track_enabled": true,
+    "track_days": 7,
+    "track_max_per_day": 20,
+    "track_slots": [
+      [
+        9,
+        13,
+        10
+      ],
+      [
+        18,
+        23,
+        10
+      ]
+    ],
+    "track_recheck_max": 30,
+    "track_freq_slots": 3,
+    "track_freq_lookback_days": 14,
+    "track_freq_min_count": 2,
+    "probes": [
+      {
+        "tag": "比例带",
+        "ratio_min": 0.7,
+        "ratio_max": 0.86,
+        "max_pages": 3
+      },
+      {
+        "tag": "量带",
+        "ratio_min": 0.6,
+        "ratio_max": 0.76,
+        "min_steam_volume": 50,
+        "week_change_min": -10,
+        "week_change_max": 10,
+        "max_pages": 2
+      }
+    ]
+  },
+  "track": {
+    "enabled": true,
+    "days": 7,
+    "grades": [
+      "S",
+      "A"
+    ]
+  },
+  "selfcheck": {
+    "on_boot": true,
+    "notify_gap_hours": 6
+  },
+  "_说明": "filter 对应站点筛选；rules 是提醒规则；runtime 是轮询；events 是事件日历；category 是品类上限；liquidity 是流动性闸；near_miss 是入口外采样（只记录、不提醒）；selfcheck 是启动自检（几乎不打扰）。",
+  "backcheck": {
+    "enabled": true,
+    "days": 7,
+    "grades": [
+      "S",
+      "A",
+      "B"
+    ],
+    "platforms": [
+      "buff",
+      "c5",
+      "eco",
+      "uuyp"
+    ]
+  }
+}

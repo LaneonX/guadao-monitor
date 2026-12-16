@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>挂刀助手 · 云端看板</title>
+<style>
+:root{--bg:#0f1216;--card:#191f27;--line:#2a3341;--txt:#e6edf6;--dim:#8b9bb0;
+--s:#22c55e;--a:#3b82f6;--b:#eab308;--c:#94a3b8;--d:#ef4444;--warn:#f59e0b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;padding:14px 14px 40px}
+h1{font-size:17px;margin:0 0 2px;font-weight:600}
+.sub{color:var(--dim);font-size:12px;margin-bottom:12px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.stat .k{color:var(--dim);font-size:11px}
+.stat .v{font-size:19px;font-weight:600;margin-top:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.badge{font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;color:#08120c}
+.badge.S{background:var(--s)}.badge.A{background:var(--a);color:#04101f}
+.name{font-weight:600;font-size:15px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.score{color:var(--dim);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 8px;margin:8px 0 6px}
+.cell .k{color:var(--dim);font-size:11px}
+.cell .v{font-size:14px;font-weight:500}
+.risk{color:var(--warn);font-size:12px;margin-top:2px}
+.muted{color:var(--dim);font-size:12px}
+.section{margin-top:18px}
+.section h2{font-size:13px;color:var(--dim);font-weight:500;margin:0 0 8px}
+pre{white-space:pre-wrap;font-size:12px;color:var(--dim);margin:0}
+a{color:#7dd3fc;text-decoration:none}
+</style></head>
+<body>
+<h1>挂刀助手 · 云端看板</h1>
+<div class="sub" id="sub">加载中…</div>
+<div class="bar"><span id="stale"></span><span class="muted">· 每 15 分钟自动采样（GitHub Actions）</span></div>
+
+<div class="stats">
+<div class="stat"><div class="k">S 级</div><div class="v" id="nS">-</div></div>
+<div class="stat"><div class="k">A 级</div><div class="v" id="nA">-</div></div>
+<div class="stat"><div class="k">本轮候选</div><div class="v" id="nAll">-</div></div>
+</div>
+
+<div id="list"></div>
+
+<div class="section"><h2>近失与漏斗（最新一轮样本）</h2><pre id="extra"></pre></div>
+<div class="section"><h2>成交跟踪（7 天回查）</h2><pre id="track"></pre></div>
+
+<script>
+const D={"snapshot_file": "快照_2026-12-16.csv", "snapshot_time": "2026-12-16 21:08:54", "age_min": 43, "rows_total": 6, "grade_count": {"S": 0, "A": 0, "B": 2, "C": 2, "D": 2}, "list": [], "near": {"file_time": "2026-12-16 21:08:59", "count": 35, "why": {"比例": 33, "日成交": 2, "价差": 2}}, "funnel": {"rounds": 20, "取回行数": 1716, "比例出界": 1228, "日成交不足": 116, "7日出界": 93}, "track": {"total": 41, "done": 26, "hit": 24, "hit_rate": 92.3, "avg_ret": 38.1}, "now": "12-16 21:51:27"};
+(function(){
+  document.getElementById('sub').textContent=`数据时间 ${D.snapshot_time} · 共 ${D.rows_total} 条 · 页面生成于 ${D.now}`;
+  const age=D.age_min, stale=document.getElementById('stale');
+  if(age===null){stale.innerHTML='<span class="dot" style="background:#ef4444"></span>没有数据文件';}
+  else if(age<=30){stale.innerHTML=`<span class="dot" style="background:#22c55e"></span>数据新鲜（${age} 分钟前）`;}
+  else if(age<=90){stale.innerHTML=`<span class="dot" style="background:#f59e0b"></span>稍旧（${age} 分钟前）`;}
+  else {stale.innerHTML=`<span class="dot" style="background:#ef4444"></span>已停更 ${Math.round(age/60)} 小时`;}
+  document.getElementById('nS').textContent=D.grade_count.S;
+  document.getElementById('nA').textContent=D.grade_count.A;
+  document.getElementById('nAll').textContent=D.rows_total;
+  const list=document.getElementById('list');
+  if(!D.list.length){list.innerHTML='<div class="card muted">本轮没有 S / A 级标的。向下看近失样本，能知道被哪道闸挡的。</div>';}
+  else{list.innerHTML=D.list.map(x=>`
+  <div class="card">
+    <div class="top"><span class="badge ${x['等级']}">${x['等级']}</span>
+      <span class="name">${x['名称']}</span><span class="score">${x['评分']} 分</span></div>
+    <div class="muted">${x['平台']} · ${x['品类']} · 比例 ${x['挂刀比例']} · 价差 ${x['价差%']}%</div>
+    <div class="grid">
+      <div class="cell"><div class="k">Steam 售价</div><div class="v">¥${x['Steam售价']}</div></div>
+      <div class="cell"><div class="k">求购</div><div class="v">¥${x['Steam求购']}</div></div>
+      <div class="cell"><div class="k">日成交</div><div class="v">${x['日成交']}</div></div>
+      <div class="cell"><div class="k">1 日</div><div class="v">${x['1日']}</div></div>
+      <div class="cell"><div class="k">3 日</div><div class="v">${x['3日']}</div></div>
+      <div class="cell"><div class="k">7 日</div><div class="v">${x['7日']}</div></div>
+      <div class="cell"><div class="k">在售</div><div class="v">${x['在售']}</div></div>
+      <div class="cell"><div class="k">库存天</div><div class="v">${x['库存天']}</div></div>
+      <div class="cell"><div class="k">采样</div><div class="v">${x['时间']||''}</div></div>
+    </div>
+    ${x['风险']?`<div class="risk">⚠ ${x['风险']}</div>`:''}
+    ${x['提示']?`<div class="muted">${x['提示']}</div>`:''}
+    ${x['链接']?`<div class="muted"><a href="${x['链接']}" target="_blank">打开标的页 ↗</a></div>`:''}
+  </div>`).join('');}
+  const why=Object.entries(D.near.why).map(([k,v])=>k+' '+v).join(' / ')||'无';
+  document.getElementById('extra').textContent=
+   `近失 ${D.near.count} 条（${D.near.file_time}）\n卡点：${why}\n`+
+   `漏斗 ${D.funnel.rounds} 轮：取回 ${D.funnel['取回行数']}，比例出界 ${D.funnel['比例出界']}，日成交不足 ${D.funnel['日成交不足']}，7日出界 ${D.funnel['7日出界']}`;
+  const t=D.track;
+  document.getElementById('track').textContent=
+   `记录 ${t.total} 条，已回查 ${t.done} 条，触及挂价 ${t.hit} 条`+
+   (t.done?`\n触及率 ${t.hit_rate}% · 平均收益率 ${t.avg_ret}%`:'\n（7 天窗口未到，暂无回查结果）');
+})();
+</script></body></html>
