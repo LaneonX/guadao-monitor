@@ -11,7 +11,7 @@
 
 用法：
     python gate.py            # 判定；结果写 $GITHUB_OUTPUT 的 run=true/false 并打印原因
-    python gate.py --mark     # 采样成功后记录 .last_sample
+    python gate.py --mark [--at ISO]   # 采样成功后记录 .last_sample（默认现在；建议传 gate 判定的时刻）
     python gate.py --status   # 只打印今天段位与频率
 """
 import json
@@ -25,6 +25,7 @@ CST = ZoneInfo("Asia/Shanghai")
 MARK = os.path.join(HERE, ".last_sample")
 START_H, END_H = 8, 23          # 采样窗 [08:00, 23:00)
 CADENCE = {"S": 5, "A": 5, "B": 30, "C": 60, "D": 60}
+GRACE_MIN = 1.0                 # 节拍对齐宽限（分钟）
 
 
 def today_level(d=None):
@@ -61,9 +62,21 @@ def main():
     now = datetime.now(CST)
 
     if "--mark" in sys.argv:
+        at = None
+        for i, a in enumerate(sys.argv):
+            if a == "--at" and i + 1 < len(sys.argv):
+                at = sys.argv[i + 1]
+            elif a.startswith("--at="):
+                at = a.split("=", 1)[1]
+        try:
+            t = datetime.fromisoformat(at) if at else now
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=CST)
+        except Exception:
+            t = now
         with open(MARK, "w", encoding="utf-8") as f:
-            f.write(now.isoformat(timespec="seconds"))
-        print(f"已记录本轮采样时间：{now:%Y-%m-%d %H:%M:%S}")
+            f.write(t.isoformat(timespec="seconds"))
+        print(f"已记录本轮采样时间：{t:%Y-%m-%d %H:%M:%S}（起点）")
         return
 
     lv, name = today_level(now.date())
@@ -80,6 +93,7 @@ def main():
             with open(out, "a", encoding="utf-8") as f:
                 f.write("run=%s\n" % ("true" if run else "false"))
                 f.write("reason=%s\n" % why.replace("\n", " "))
+                f.write("at=%s\n" % now.isoformat(timespec="seconds"))
 
     if not (START_H <= now.hour < END_H):
         emit(False, f"静默时段（23:00–次日08:00）：现在 {now:%H:%M}，不采样")
@@ -88,10 +102,12 @@ def main():
     last = last_sample()
     if last is not None:
         elapsed = (now - last).total_seconds() / 60
-        if elapsed < interval:
-            emit(False, f"今日 {lv} 档（{name}）每 {interval} 分钟一采；距上次 {elapsed:.0f} 分钟，本轮跳过")
+        # 60 秒宽限：节拍器在整 5 分钟触发，而 .last_sample 记的是上一轮「开始时刻」（可能落在 xx:00:25），
+        # 到 xx:05:00 时只过了 4 分 35 秒；宽限 1 分钟让下一个 5 分钟 tick 能接上，避免 S/A 档退化成 10 分钟一采。
+        if elapsed < interval - GRACE_MIN:
+            emit(False, f"今日 {lv} 档（{name}）每 {interval} 分钟一采；距上次 {elapsed:.1f} 分钟，本轮跳过")
             return
-        emit(True, f"今日 {lv} 档（{name}）每 {interval} 分钟一采；距上次 {elapsed:.0f} 分钟 → 采样")
+        emit(True, f"今日 {lv} 档（{name}）每 {interval} 分钟一采；距上次 {elapsed:.1f} 分钟 → 采样")
     else:
         emit(True, f"今日 {lv} 档（{name}）每 {interval} 分钟一采；无上次记录 → 采样")
 

@@ -1,10 +1,11 @@
 name: 挂刀采样
 
 on:
+  # 主节拍：Cloudflare Worker「gh-ticker」每 5 分钟调 workflow_dispatch（很准时）。
+  # 下面这条 GitHub 自带 schedule 仅作备用（实测 GitHub schedule 极稀疏，约 12% 的 tick 会跑到）；
+  # 是否真的采样由 gate.py 按「今日事件段位」判定 + concurrency 串行兜底防连采：
+  #   S/A → 5 分钟，B → 30 分钟，C/D → 60 分钟；23:00–次日 08:00 不采样。
   schedule:
-    # 每 5 分钟 tick 一次（UTC 00:02–14:57 = 北京时间 08:02–22:57），避开整点。
-    # 这一 tick 是否真的采样，由 gate.py 按「今日事件段位」判定：
-    #   S/A → 5 分钟，B → 30 分钟，C/D → 60 分钟；23:00–次日 08:00 不采样。
     - cron: "2-59/5 0-14 * * *"
   workflow_dispatch:
     inputs:
@@ -53,7 +54,7 @@ jobs:
 
       - name: 记下本轮采样时间
         if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
-        run: python gate.py --mark
+        run: python gate.py --mark --at "${{ steps.gate.outputs.at }}"
 
       - name: 提交数据与看板
         if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}

@@ -1,8 +1,12 @@
 # 挂刀助手 · 云端采样版（GitHub Actions + Pages）
 
-把「挂刀助手」的采样搬到 GitHub Actions：不需要自己的电脑或云主机一直开着，每 15 分钟跑一轮
-`挂刀监控.py --once`，数据写回本仓库 `data/`，静态看板发到 GitHub Pages。
+把「挂刀助手」的采样搬到 GitHub Actions：不需要自己的电脑或云主机一直开着，
+按「静默时段 + 当日事件段位」跑 `挂刀监控.py --once`，数据写回本仓库 `data/`，静态看板发到 GitHub Pages。
 命中 S 级新标的时通过 Bark 推到手机。
+
+节拍由两部分组成：Cloudflare Worker `gh-ticker`（cron `*/5 * * * *`，北京时间 08:00–22:59）每 5 分钟调
+GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 决定。GitHub 自带的 schedule 只留作备用
+（实测 2026-12-17 凌晨 43 个 5 分钟 tick 只跑了 5 个，约 12%，靠它保不住 5 分钟档）。
 
 ## 目录
 
@@ -22,8 +26,10 @@
 
 - **静默时段**：北京时间 23:00–次日 08:00 不采样；采样窗 08:00–23:00。
 - **频率按今日事件段位**（`events_extra.json` 的 `windows.level`）：S / A 段每 5 分钟；B 段每 30 分钟；C / D 段每 60 分钟；未入任何时段窗按 A 档。
-- workflow 的 `cron: "2-59/5 0-14 * * *"`（UTC）只是每 5 分钟醒一次的 tick；真正是否采样由 `gate.py` 用 `.last_sample` 判断（cron 延迟不会连采）。跳过时只跑一个 10 秒的闸门 step。
-- GitHub 的定时任务不保证踩点，高负载时会延迟，5 分钟 tick 偶有被丢；`concurrency` 已设成串行，不会并发写数据。
+- 主节拍：Cloudflare Worker `gh-ticker`（账号 de561afa… 下，cron `*/5 * * * *`，KV 里 `gh:beat` 记心跳）调 `workflow_dispatch`。
+  旧的 `hd-web` Worker 的 cron 已于 2026-12-17 停用（它 12-07 起一直在按旧口径每小时采一轮、推飞书，属于重复采样）。
+- 备用的 GitHub schedule `cron: "2-59/5 0-14 * * *"`（UTC）实测很稀疏，只当兜底；`concurrency` 串行 + checkout 后重读 `.last_sample`，不会并发写数据。
+- `gate.py` 用 `.last_sample` 判断是否到点：**记的是每轮开始时刻**（`--mark --at`），并带 1 分钟宽限，保证整 5 分钟 tick 能接上（否则 S/A 档会退化成 10 分钟一采）。
 - 跑完即 commit + push（`GITHUB_TOKEN`，`permissions: contents: write`）；看板由 `docs/` 发布。
 
 ## 需要的仓库 Secrets
