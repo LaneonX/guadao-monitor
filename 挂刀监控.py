@@ -1085,20 +1085,21 @@ def notify(title, body):
     with open(js, "w", encoding="utf-8") as f:
         json.dump({"title": title, "body": body}, f, ensure_ascii=False)
     if os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("BARK_URL"):
-        _bark_push(title, body)
-        return
+        return _bark_push(title, body)
     ps_exe = find_powershell()
     ps1 = os.path.join(HERE, "通知.ps1")
     if not ps_exe or not os.path.exists(ps1):
         log(f"通知失败：找不到 PowerShell 或 通知.ps1（可把 config 里 notify 设为 false）")
-        return
+        return False
     try:
         subprocess.Popen([ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass",
                           "-File", ps1, "-JsonPath", js],
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         log(f"已弹出通知：{title}")
+        return True
     except Exception as ex:
         log(f"通知失败：{ex}")
+        return False
 
 def load_state():
     if os.path.exists(STATE_PATH):
@@ -2320,9 +2321,7 @@ def scan_once(cfg, do_notify=True):
         last = state.get(key, 0)
         if now - last < cfg["rules"]["dedupe_hours"] * 3600:
             continue
-        state[key] = now
         fresh_hits.append((row, e))
-    save_state(state)
 
     if fresh_hits:
         lines = []
@@ -2332,9 +2331,18 @@ def scan_once(cfg, do_notify=True):
         body = "；".join(lines)
         ns = sum(1 for _, e in fresh_hits if e["grade"] == "S")
         log(f"S/A 级 {len(fresh_hits)} 条（S {ns} 条）：{body}")
-        write_alert_csv(fresh_hits)
+        pushed_ok = True
         if do_notify and cfg["runtime"].get("notify", True):
-            notify(f"挂刀机会 {len(fresh_hits)} 条（S {ns}）", body)
+            pushed_ok = bool(notify(f"挂刀机会 {len(fresh_hits)} 条（S {ns}）", body))
+        if pushed_ok:
+            # 推送成功（或本机通知已弹出 / 不要求通知）才记入去重并落 alerts.csv；
+            # 通知失败不记状态，下一轮同标的还会重试，避免通道抖动把 S 级吞 12 小时。
+            for row, e in fresh_hits:
+                state[f"{row['id']}-{row['platform']}"] = now
+            save_state(state)
+            write_alert_csv(fresh_hits)
+        else:
+            log("推送失败：本轮标的未记入去重，下一轮会重试")
     else:
         log(f"A/S 级 {len(hits)} 条，但都在去重窗口内，不重复提醒")
     return len(fresh_hits)

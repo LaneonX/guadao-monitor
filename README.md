@@ -21,6 +21,7 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 | `gate.py` | 采样节拍闸：按「静默时段 + 今日事件段位」决定这一 tick 要不要真的采样 |
 | `docs/` | GitHub Pages 站点根目录（手机看板，只读，noindex） |
 | `.github/workflows/sample.yml` | 采样任务：checkout → 节拍闸 → 采样 → 看板 → 记时间 → 提交回 main |
+| `selfcheck.py` / `.github/workflows/selfcheck.yml` | 云检日检：每天 21:30 检查「采样 / 节拍 / 推送」三路并真实发一条 Bark 日检；结果写 `selfcheck.log`、`selfcheck_status.json` |
 
 ## 运行节奏（用户 2026-12-08 / 12-16 定）
 
@@ -39,6 +40,14 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 | `SMIS_SIGN_KEY` | 原脚本里硬编码的站点签名 key（不在公开仓库明文放） |
 | `SMIS_AUTH2` | 原脚本里硬编码的 Auth2 |
 | `BARK_URL` | Bark App 首页的推送地址，形如 `https://api.day.app/xxxxxxxx`（末尾可不带 `/`） |
+
+## 自检机制（2026-12-17 起）
+
+- **日检 `挂刀云检`**：Cloudflare `gh-ticker` 在每天 21:30–22:45 的第一跳 dispatch `selfcheck.yml`（KV `gh:selfcheck_date` 保证一天一次）；GitHub schedule `30 13 * * *` 仅作备用；也可在 Actions 页手动 Run workflow。
+- 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟）、今日失败运行数；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
+- 全部通过 → 标题「挂刀云检日检｜正常」；任一项不过 → 标题带「异常」且 workflow 标红，日志与状态入 `selfcheck.log` / `selfcheck_status.json`（随提交留痕）。
+- **看门狗（Cloudflare Worker 内）**：每跳检查 `sample.yml` 最近一次运行；若 >25 分钟没新运行，或最近 3 次全失败，直接经 Bark 报警（60 分钟最多一条）；dispatch 非 204 也会报警（30 分钟最多一条）。看门狗不依赖 GitHub Actions 是否活着。
+- **推送失败不吞提醒**：`scan_once` 只有在 Bark 返回成功（或本机通知已弹出）后才写去重状态与 `alerts.csv`；推送失败下一轮重试。
 
 ## 推送规则
 

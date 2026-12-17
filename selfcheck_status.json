@@ -1,0 +1,55 @@
+{
+ "checked_at": "2026-12-17 13:07:07",
+ "ok": true,
+ "checks": {
+  "push_config": {
+   "ok": true,
+   "notify": true,
+   "grades": [
+    "S"
+   ],
+   "bark_env": true
+  },
+  "sampling": {
+   "ok": true,
+   "level": "C",
+   "window_name": "冬促前缘",
+   "interval_min": 60,
+   "rounds_today": 4,
+   "expected_min": 4,
+   "last_sample": "12:40:33",
+   "due_at": "13:39:33",
+   "overdue_min": -32.4,
+   "fresh_ok": true,
+   "snap_match": true,
+   "count_ok": true,
+   "last_snapshot": "12:41:05",
+   "last_counts": {
+    "S": 0,
+    "A": 0,
+    "B": 5,
+    "C": 7,
+    "D": 5,
+    "n": 17
+   }
+  },
+  "silent": {
+   "ok": true,
+   "intrusions": []
+  },
+  "workflow": {
+   "ok": true,
+   "dispatch_runs_today": 15,
+   "failed_today": 0,
+   "last60_dispatch": 13,
+   "last60_max_gap_min": 5.0,
+   "recent_gap_ok": true,
+   "failed_sample": []
+  },
+  "push_live": {
+   "ok": true,
+   "detail": "core.notify 已调用"
+  }
+ },
+ "summary": "挂刀云检日检｜正常｜采样：今日4轮；最新 12:41，17 条（S0 A0 B5 C7 D5）；节拍：近60分 13 次，最大间隔 5.0 分；今日失败 0 次；三路（采样·节拍·推送）正常，本条即推送实测"
+}

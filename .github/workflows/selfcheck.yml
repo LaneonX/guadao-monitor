@@ -1,0 +1,54 @@
+name: 挂刀云检
+
+# 每天 21:30（北京时间）体检一次：采样 / 节拍 / Bark 推送三条链路是否正常。
+# 主触发：Cloudflare Worker「gh-ticker」在 21:30–22:30 之间的第一跳调 workflow_dispatch；
+# 备用触发：下面这条 GitHub schedule（实测 GitHub schedule 很稀疏，仅兜底）。
+on:
+  schedule:
+    - cron: "30 13 * * *"   # UTC 13:30 = CST 21:30
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: guadao-selfcheck
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  selfcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 日检（采样·节拍·推送实测）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BARK_URL: ${{ secrets.BARK_URL }}
+        run: python selfcheck.py
+
+      - name: 提交自检留痕
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add selfcheck.log selfcheck_status.json monitor.log data 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "自检无新增留痕"
+          else
+            git commit -m "selfcheck: 云检 $(date '+%Y-%m-%d %H:%M')"
+            for i in 1 2 3; do
+              git pull --rebase -q origin main && git push -q && break
+              sleep 3
+            done
+          fi
