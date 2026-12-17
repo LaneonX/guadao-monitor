@@ -1,5 +1,5 @@
 {
- "checked_at": "2026-12-17 13:07:07",
+ "checked_at": "2026-12-17 13:08:00",
  "ok": true,
  "checks": {
   "push_config": {
@@ -19,7 +19,7 @@
    "expected_min": 4,
    "last_sample": "12:40:33",
    "due_at": "13:39:33",
-   "overdue_min": -32.4,
+   "overdue_min": -31.5,
    "fresh_ok": true,
    "snap_match": true,
    "count_ok": true,
