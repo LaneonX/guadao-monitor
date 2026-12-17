@@ -1,5 +1,5 @@
 {
- "checked_at": "2026-12-17 21:30:34",
+ "checked_at": "2026-12-17 22:15:35",
  "ok": true,
  "checks": {
   "push_config": {
@@ -15,22 +15,22 @@
    "level": "C",
    "window_name": "冬促前缘",
    "interval_min": 60,
-   "rounds_today": 12,
-   "expected_min": 12,
-   "last_sample": "20:40:33",
-   "due_at": "21:39:33",
-   "overdue_min": -9.0,
+   "rounds_today": 13,
+   "expected_min": 13,
+   "last_sample": "21:40:37",
+   "due_at": "22:39:37",
+   "overdue_min": -24.0,
    "fresh_ok": true,
    "snap_match": true,
    "count_ok": true,
-   "last_snapshot": "20:40:39",
+   "last_snapshot": "21:40:52",
    "last_counts": {
     "S": 0,
     "A": 0,
-    "B": 1,
-    "C": 1,
-    "D": 3,
-    "n": 5
+    "B": 3,
+    "C": 3,
+    "D": 8,
+    "n": 14
    }
   },
   "silent": {
@@ -39,7 +39,7 @@
   },
   "workflow": {
    "ok": true,
-   "dispatch_runs_today": 116,
+   "dispatch_runs_today": 125,
    "failed_today": 0,
    "last60_dispatch": 12,
    "last60_max_gap_min": 5.0,
@@ -51,5 +51,5 @@
    "detail": "core.notify 已调用"
   }
  },
- "summary": "挂刀云检日检｜正常｜采样：今日12轮；最新 20:40，5 条（S0 A0 B1 C1 D3）；节拍：近60分 12 次，最大间隔 5.0 分；今日失败 0 次；三路（采样·节拍·推送）正常，本条即推送实测"
+ "summary": "挂刀云检日检｜正常｜采样：今日13轮；最新 21:40，14 条（S0 A0 B3 C3 D8）；节拍：近60分 12 次，最大间隔 5.0 分；今日失败 0 次；三路（采样·节拍·推送）正常，本条即推送实测"
 }
