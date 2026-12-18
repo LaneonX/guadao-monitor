@@ -35,6 +35,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 关键：workflow_dispatch 会固定在“被调用那一刻”的 SHA。
+      # 如果排队等前一个运行（比如 GitHub 备用 schedule 刚好先跑并已采样），
+      # 默认 checkout 仍是旧提交，读到的 .last_sample 也是旧的，会重复采样并在 push 时被拒。
+      # 所以运行真正开始时再同步一次最新 main。
+      - name: 同步最新 main（避免排队期间读到旧 .last_sample）
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+          git log -1 --format='本轮基于提交 %h %s'
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -67,7 +77,18 @@ jobs:
             echo "本轮无变化"
           else
             git commit -m "data: 采样 $(date '+%Y-%m-%d %H:%M')"
-            git push
+            pushed=0
+            for i in 1 2 3; do
+              if git push; then pushed=1; break; fi
+              echo "push 被拒，拉取最新 main 后重试（第 $i 次）"
+              git fetch -q origin main || true
+              git rebase origin/main || { git rebase --abort || true; break; }
+              sleep 3
+            done
+            if [ "$pushed" != 1 ]; then
+              echo "推送失败：本次数据未入仓库"
+              exit 1
+            fi
           fi
 
       - name: Bark 测试推送
