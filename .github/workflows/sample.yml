@@ -1,12 +1,10 @@
 name: 挂刀采样
 
 on:
-  # 主节拍：Cloudflare Worker「gh-ticker」每 5 分钟调 workflow_dispatch（很准时）。
-  # 下面这条 GitHub 自带 schedule 仅作备用（实测 GitHub schedule 极稀疏，约 12% 的 tick 会跑到）；
-  # 是否真的采样由 gate.py 按「今日事件段位」判定 + concurrency 串行兜底防连采：
+  # 唯一触发器：Cloudflare Worker「gh-ticker」每 5 分钟调 workflow_dispatch。
+  # 不再用 GitHub 自带 schedule 备用（实测只跑约 12% 的 tick，还会偶发抢跑撞车）。
+  # 是否真的采样由 gate.py 按「今日事件段位」判定：
   #   S/A → 5 分钟，B → 30 分钟，C/D → 60 分钟；23:00–次日 08:00 不采样。
-  schedule:
-    - cron: "2-59/5 0-14 * * *"
   workflow_dispatch:
     inputs:
       test_push:
@@ -77,18 +75,7 @@ jobs:
             echo "本轮无变化"
           else
             git commit -m "data: 采样 $(date '+%Y-%m-%d %H:%M')"
-            pushed=0
-            for i in 1 2 3; do
-              if git push; then pushed=1; break; fi
-              echo "push 被拒，拉取最新 main 后重试（第 $i 次）"
-              git fetch -q origin main || true
-              git rebase origin/main || { git rebase --abort || true; break; }
-              sleep 3
-            done
-            if [ "$pushed" != 1 ]; then
-              echo "推送失败：本次数据未入仓库"
-              exit 1
-            fi
+            git push
           fi
 
       - name: Bark 测试推送

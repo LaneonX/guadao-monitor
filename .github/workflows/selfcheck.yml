@@ -1,24 +1,18 @@
 name: 挂刀云检
 
 # 每天 21:30（北京时间）体检一次：采样 / 节拍 / Bark 推送三条链路是否正常。
-# 主触发：Cloudflare Worker「gh-ticker」在 21:30–22:30 之间的第一跳调 workflow_dispatch；
-# 备用触发：下面这条 GitHub schedule（实测 GitHub schedule 很稀疏，仅兜底）。
+# 唯一触发：Cloudflare Worker「gh-ticker」在 21:30–22:45 之间的第一跳调 workflow_dispatch。
+# 不再用 GitHub schedule 备用（会偶发延迟重复触发）。
 on:
-  schedule:
-    - cron: "30 13 * * *"   # UTC 13:30 = CST 21:30
   workflow_dispatch:
-    inputs:
-      force:
-        description: "忽略今日已自检正常，强制再检一次（会再发一条 Bark 实测）"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
   actions: read
 
+# 与采样 workflow 共用同一把锁，避免日检和采样同时提交/推送。
 concurrency:
-  group: guadao-selfcheck
+  group: guadao-sample
   cancel-in-progress: false
 
 env:
@@ -40,7 +34,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BARK_URL: ${{ secrets.BARK_URL }}
-          FORCE: ${{ inputs.force }}
         run: python selfcheck.py
 
       - name: 提交自检留痕
