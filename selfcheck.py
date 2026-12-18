@@ -6,7 +6,7 @@
 检查三件事是否正常，并把结果用真实 Bark 通道推一条日检消息（既报平安，也顺带验证推送链路）：
 
   1. 采样：今天该采的轮次数量够不够、最新快照是否跟得上、静默时段（23:00–08:00）有没有偷采；
-  2. 节拍：最近 60 分钟 GitHub Actions 的 workflow_dispatch 是否按 ~5 分钟到达，今天有没有失败的运行；
+  2. 节拍：最近 60 分钟 GitHub Actions 的 workflow_dispatch 是否按 ~5 分钟到达；
   3. 推送：config 的提醒口径（notify=true、只推 S）、BARK_URL 是否就位，并实际调用 挂刀监控.notify() 发一条日检。
 
 结果追加到 selfcheck.log 并写 selfcheck_status.json；任一项不过 → 退出码 1（workflow 标红）+ 推送标题带「异常」。
@@ -182,31 +182,25 @@ def main():
         day_start_utc = ws.astimezone(ZoneInfo("UTC"))
         runs = load_sample_runs(day_start_utc)
         disp = []
-        failed = []
         for r in runs:
             c = parse_cst(r.get("created_at"))
             if c is None:
                 continue
             if r.get("event") == "workflow_dispatch":
                 disp.append(c)
-            if r.get("conclusion") in ("failure", "timed_out"):
-                failed.append((r.get("id"), c.strftime("%H:%M"), r.get("conclusion")))
         recent = sorted(t for t in disp if t >= now - timedelta(minutes=60))
         gaps = [(recent[i] - recent[i - 1]).total_seconds() / 60.0 for i in range(1, len(recent))]
         max_gap = max(gaps) if gaps else None
         # 期望 12 次/小时；自检本身由 21:30 那一跳叫醒，可能比采样 dispatch 晚几秒，允许少 3 次
         cadence_ok = len(recent) >= 9 and max_gap is not None and max_gap <= 15.0
-        run_ok = len(failed) == 0
         checks["workflow"] = {
-            "ok": bool(cadence_ok and run_ok),
-            "dispatch_runs_today": len(disp), "failed_today": len(failed),
+            "ok": bool(cadence_ok),
+            "dispatch_runs_today": len(disp),
             "last60_dispatch": len(recent), "last60_max_gap_min": round(max_gap, 1) if max_gap is not None else None,
-            "recent_gap_ok": cadence_ok, "failed_sample": failed[:3],
+            "recent_gap_ok": cadence_ok,
         }
         if not cadence_ok:
             notes.append(f"节拍异常：近60分钟 dispatch {len(recent)} 次，最大间隔 {max_gap if max_gap is None else round(max_gap, 1)} 分钟")
-        if not run_ok:
-            notes.append(f"今日有 {len(failed)} 次运行失败")
     except Exception as ex:
         checks["workflow"] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
         notes.append("节拍检查出错")
@@ -224,7 +218,7 @@ def main():
     body_lines = [
         f"{today:%m-%d} {lv}档（{wname}）·每{interval}分钟",
         f"采样：今日{rounds}轮；最新 {snap_txt}",
-        f"节拍：近60分 {wf.get('last60_dispatch', '-')} 次，最大间隔 {wf.get('last60_max_gap_min', '-')} 分；今日失败 {wf.get('failed_today', '-')} 次",
+        f"节拍：近60分 {wf.get('last60_dispatch', '-')} 次，最大间隔 {wf.get('last60_max_gap_min', '-')} 分",
     ]
     if notes:
         body_lines.append("异常：" + "；".join(notes)[:160])

@@ -45,7 +45,7 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 ## 自检机制（2026-12-17 起）
 
 - **日检 `挂刀云检`**：Cloudflare `gh-ticker` 在每天 21:30–22:45 的第一跳 dispatch `selfcheck.yml`（KV `gh:selfcheck_date` 保证一天一次）；也可在 Actions 页手动 Run workflow。
-- 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟）、今日失败运行数；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
+- 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟）；不再统计当天历史失败次数（已修复的旧失败不应让日检一直标红）；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
 - 全部通过 → 标题「挂刀云检日检｜正常」；任一项不过 → 标题带「异常」且 workflow 标红，日志与状态入 `selfcheck.log` / `selfcheck_status.json`（随提交留痕）。
 - **排队防重采**：`workflow_dispatch` 会固定在“被调用那一刻”的 SHA；若排队期间 `main` 有更新（例如日检提交），默认 checkout 会读到旧 `.last_sample`。workflow 真正开始前 `git fetch origin main && git reset --hard origin/main` 再 gate，就这一行保护，不再加推送重试循环。
 - **上游临时异常**（超时/HTTP 522/接口 `code!=200`）：`挂刀监控.py --once` 记日志后以退出码 0 结束、输出 `ok=false`，workflow 不生成半截快照、不记 `.last_sample`、不提交、不标红发失败邮件；下一跳（5 分钟后）gate 仍判定到点会自动重试。真正的代码报错仍会抛异常把 workflow 标红。
