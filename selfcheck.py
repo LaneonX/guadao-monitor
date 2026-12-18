@@ -110,6 +110,21 @@ def read_snapshots(d):
 def main():
     now = datetime.now(CST)
     today = now.date()
+    force = str(os.environ.get("FORCE") or "").strip().lower() in ("1", "true", "yes")
+
+    # 同日幂等：Worker 准点触发成功后，GitHub 备用 schedule 可能晚几十分钟又跑一次；
+    # 若今天已经「正常」自检过，直接跳过，避免重复发一条 Bark 报平安。
+    # 若上次是「异常」或带 FORCE，则允许重跑（便于修复后立刻复检）。
+    if not force and os.path.exists(STATUS):
+        try:
+            with open(STATUS, encoding="utf-8") as f:
+                prev = json.load(f)
+            if str(prev.get("checked_at", ""))[:10] == str(today) and prev.get("ok") is True:
+                print(f"今日已自检正常（{prev.get('checked_at')}），本次跳过，不重复推送。", flush=True)
+                return 0
+        except Exception:
+            pass
+
     checks = {}
     notes = []
 

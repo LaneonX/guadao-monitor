@@ -45,19 +45,20 @@ jobs:
         run: python gate.py
 
       - name: 跑一轮采样
+        id: sample
         if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
         run: python 挂刀监控.py --once
 
       - name: 生成静态看板
-        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' && steps.sample.outputs.ok == 'true' }}
         run: python build_site.py
 
       - name: 记下本轮采样时间
-        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' && steps.sample.outputs.ok == 'true' }}
         run: python gate.py --mark --at "${{ steps.gate.outputs.at }}"
 
       - name: 提交数据与看板
-        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' }}
+        if: ${{ inputs.test_push != true && steps.gate.outputs.run == 'true' && steps.sample.outputs.ok == 'true' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -111,6 +111,21 @@ def _cbc(pt, key, iv):
         out += prev
     return out
 
+class UpstreamError(RuntimeError):
+    """上游数据接口异常（超时/522/返回 code!=200）。属于可重试的临时故障，不算采样成功。"""
+
+
+def gh_output(key, value):
+    """把结果写给 GitHub Actions 后续步骤（本地运行时没有 GITHUB_OUTPUT，直接忽略）。"""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(f"{key}={value}\n")
+        except Exception:
+            pass
+
+
 def auth_token(ms=None):
     ms = str(int(time.time() * 1000) if ms is None else ms).encode()
     return base64.b64encode(_cbc(ms, SIGN_KEY, SIGN_KEY)).decode()
@@ -347,7 +362,7 @@ def api_post(path, payload, timeout=25):
         except Exception as e:
             last = e
             time.sleep(1.5)
-    raise last
+    raise UpstreamError(f"{type(last).__name__}: {last}") from last
 
 def kline_position(cid, platform="steam", days=60, timeout=20):
     """算当前价在近 days 日（最低~最高）区间的百分位。
@@ -439,8 +454,9 @@ def fetch_all(cfg):
     for p in range(1, cfg["runtime"]["max_pages"] + 1):
         j = api_post("/commodity/exchange", build_payload(cfg, p))
         if j.get("code") != 200:
-            log(f"接口返回异常 code={j.get('code')} msg={j.get('message')}")
-            break
+            msg = f"接口返回异常 code={j.get('code')} msg={j.get('message')}"
+            log(msg)
+            raise UpstreamError(msg)
         page_rows = j.get("data") or []
         rows.extend(page_rows)
         if len(page_rows) < 50:
@@ -2365,7 +2381,15 @@ def main():
         return
 
     if mode == "--once":
-        scan_once(cfg)
+        try:
+            scan_once(cfg)
+        except UpstreamError as ex:
+            # 临时上游故障：退出码 0、不写 .last_sample、不产出半截快照；
+            # 下一跳（5 分钟后）gate 仍判定到点，会自动重试。真正的代码错误仍会抛异常标红。
+            log(f"上游接口异常，本轮未采样（不记采样时间，下一轮自动重试）：{ex}")
+            gh_output("ok", "false")
+            return
+        gh_output("ok", "true")
         return
 
     log(f"开始轮询，间隔 {cfg['runtime']['interval_seconds']} 秒，Ctrl+C 停止")
