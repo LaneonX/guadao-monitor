@@ -1,8 +1,8 @@
 name: 挂刀云检
 
-# 每天 21:30（北京时间）体检一次：采样 / 节拍 / Bark 推送三条链路是否正常。
-# 唯一触发：Cloudflare Worker「gh-ticker」在 21:30–22:45 之间的第一跳调 workflow_dispatch。
-# 不再用 GitHub schedule 备用（会偶发延迟重复触发）。
+# 每天 23:05–23:50（北京时间，采样窗外已静默）体检一次：采样 / 节拍 / Bark 推送三条链路是否正常。
+# 唯一触发：Cloudflare Worker「gh-ticker」在 23:05–23:50 之间的第一跳调 workflow_dispatch。
+# 放在静默时段，不占用采样并发位，也不会被后续采样排队顶掉。
 on:
   workflow_dispatch:
 

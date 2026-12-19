@@ -21,7 +21,7 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 | `gate.py` | 采样节拍闸：按「静默时段 + 今日事件段位」决定这一 tick 要不要真的采样 |
 | `docs/` | GitHub Pages 站点根目录（手机看板，只读，noindex） |
 | `.github/workflows/sample.yml` | 采样任务：checkout → 节拍闸 → 采样 → 看板 → 记时间 → 提交回 main |
-| `selfcheck.py` / `.github/workflows/selfcheck.yml` | 云检日检：每天 21:30 检查「采样 / 节拍 / 推送」三路并真实发一条 Bark 日检；结果写 `selfcheck.log`、`selfcheck_status.json` |
+| `selfcheck.py` / `.github/workflows/selfcheck.yml` | 云检日检：每天 23:05–23:50（采样窗外）检查「采样 / 节拍 / 推送」三路并真实发一条 Bark 日检；结果写 `selfcheck.log`、`selfcheck_status.json` |
 
 ## 运行节奏（用户 2026-12-08 / 12-16 定）
 
@@ -44,8 +44,8 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 
 ## 自检机制（2026-12-17 起）
 
-- **日检 `挂刀云检`**：Cloudflare `gh-ticker` 在每天 21:30–22:45 的第一跳 dispatch `selfcheck.yml`（KV `gh:selfcheck_date` 保证一天一次）；也可在 Actions 页手动 Run workflow。
-- 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟）；不再统计当天历史失败次数（已修复的旧失败不应让日检一直标红）；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
+- **日检 `挂刀云检`**：Cloudflare `gh-ticker` 在每天 23:05–23:50（采样窗外已静默）的第一跳 dispatch `selfcheck.yml`（KV `gh:selfcheck_date` 保证一天一次）；此时没有采样运行，不会和采样抢并发位，也不会被下一跳采样顶掉；也可在 Actions 页手动 Run workflow。
+- 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟），23:05 收尾时固定看采样日最后一个完整小时 `[22:00,23:00)`；不再统计当天历史失败次数（已修复的旧失败不应让日检一直标红）；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
 - 全部通过 → 标题「挂刀云检日检｜正常」；任一项不过 → 标题带「异常」且 workflow 标红，日志与状态入 `selfcheck.log` / `selfcheck_status.json`（随提交留痕）。
 - **不再在 workflow 里二次 `git fetch`**：2026-12-19 10:15 实测 runner 连接 github.com 超时 300 秒，反而把整轮采样拖挂。改为 `actions/checkout` 直接 `ref: main`，排队后开始也能拿到最新提交，又不多一个网络步骤。
 - **上游临时异常**（超时/HTTP 522/接口 `code!=200`）：`挂刀监控.py --once` 记日志后以退出码 0 结束、输出 `ok=false`，workflow 不生成半截快照、不记 `.last_sample`、不提交、不标红发失败邮件；下一跳（5 分钟后）gate 仍判定到点会自动重试。真正的代码报错仍会抛异常把 workflow 标红。

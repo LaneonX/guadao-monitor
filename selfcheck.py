@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """云端挂刀助手 · 日检（selfcheck）
 
-每天 21:30（北京时间）由 workflow `selfcheck.yml` 运行（Cloudflare 节拍器准点 dispatch，GitHub schedule 作备用）。
+每天 23:05–23:50（北京时间，采样窗外已静默）由 workflow `selfcheck.yml` 运行（Cloudflare 节拍器 dispatch）。
 检查三件事是否正常，并把结果用真实 Bark 通道推一条日检消息（既报平安，也顺带验证推送链路）：
 
   1. 采样：今天该采的轮次数量够不够、最新快照是否跟得上、静默时段（23:00–08:00）有没有偷采；
@@ -137,17 +137,20 @@ def main():
     we = datetime.combine(today, dtime(23, 0), tzinfo=CST)
     in_window = ws <= now < we
     try:
-        if in_window:
+        # 23:05 收尾检查时按整日采样窗（08:00–23:00）核算，仍检查今天最后一轮是否及时；
+        # 只有 08:00 前（正常不会被触发）才略过采样检查。
+        if now >= ws:
             due = ws if (last is None or last < ws) else last + timedelta(minutes=interval - gate.GRACE_MIN)
             overdue = (now - due).total_seconds() / 60.0
             fresh_ok = overdue <= 20.0
             snap_match = bool(last_snap_t and last and abs((last_snap_t - last).total_seconds()) <= 20 * 60)
-            elapsed = (now - ws).total_seconds() / 60.0
+            elapsed = min((now - ws).total_seconds() / 60.0, (we - ws).total_seconds() / 60.0 - 1.0)
             expected = 1 + int(elapsed // interval)
             tol = max(2, math.ceil(expected * 0.05))
             count_ok = rounds >= expected - tol
             checks["sampling"] = {
                 "ok": bool(fresh_ok and snap_match and count_ok),
+                "in_window": in_window,
                 "level": lv, "window_name": wname, "interval_min": interval,
                 "rounds_today": rounds, "expected_min": expected - tol,
                 "last_sample": last.strftime("%H:%M:%S") if last else None,
@@ -164,7 +167,7 @@ def main():
                 notes.append(f"今日只采 {rounds} 轮（应≥{expected - tol}）")
         else:
             checks["sampling"] = {"ok": True, "level": lv, "interval_min": interval,
-                                  "rounds_today": rounds, "note": "当前不在采样窗[08:00,23:00)，只查静默"}
+                                  "rounds_today": rounds, "note": "08:00 前，只查静默"}
     except Exception as ex:
         checks["sampling"] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
         notes.append("采样检查出错")
@@ -188,7 +191,11 @@ def main():
                 continue
             if r.get("event") == "workflow_dispatch":
                 disp.append(c)
-        recent = sorted(t for t in disp if t >= now - timedelta(minutes=60))
+        # 23:05 收尾检查时采样窗已结束，固定看 [22:00, 23:00) 这一个完整小时，避免检查跑得越晚近 60 分钟越少而误判。
+        if now >= we:
+            recent = sorted(t for t in disp if we - timedelta(minutes=60) <= t < we)
+        else:
+            recent = sorted(t for t in disp if t >= now - timedelta(minutes=60))
         gaps = [(recent[i] - recent[i - 1]).total_seconds() / 60.0 for i in range(1, len(recent))]
         max_gap = max(gaps) if gaps else None
         # 期望 12 次/小时；自检本身由 21:30 那一跳叫醒，可能比采样 dispatch 晚几秒，允许少 3 次
