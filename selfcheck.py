@@ -198,7 +198,7 @@ def main():
             recent = sorted(t for t in disp if t >= now - timedelta(minutes=60))
         gaps = [(recent[i] - recent[i - 1]).total_seconds() / 60.0 for i in range(1, len(recent))]
         max_gap = max(gaps) if gaps else None
-        # 期望 12 次/小时；自检本身由 21:30 那一跳叫醒，可能比采样 dispatch 晚几秒，允许少 3 次
+        # 期望 12 次/小时（[22:00,23:00) 完整小时，或日间近 60 分钟）；允许少 3 次（≥9 次）
         cadence_ok = len(recent) >= 9 and max_gap is not None and max_gap <= 15.0
         checks["workflow"] = {
             "ok": bool(cadence_ok),
