@@ -161,7 +161,7 @@ a{color:#7dd3fc;text-decoration:none}
 <body>
 <h1>挂刀助手 · 云端看板</h1>
 <div class="sub" id="sub">加载中…</div>
-<div class="bar"><span id="stale"></span><span class="muted">· 每 15 分钟自动采样（GitHub Actions）</span></div>
+<div class="bar"><span id="stale"></span><span class="muted">· 按今日段位节拍自动采样（GitHub Actions）</span></div>
 
 <div class="stats">
 <div class="stat"><div class="k">S 级</div><div class="v" id="nS">-</div></div>

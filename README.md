@@ -47,7 +47,7 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 - **日检 `挂刀云检`**：Cloudflare `gh-ticker` 在每天 21:30–22:45 的第一跳 dispatch `selfcheck.yml`（KV `gh:selfcheck_date` 保证一天一次）；也可在 Actions 页手动 Run workflow。
 - 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟）；不再统计当天历史失败次数（已修复的旧失败不应让日检一直标红）；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
 - 全部通过 → 标题「挂刀云检日检｜正常」；任一项不过 → 标题带「异常」且 workflow 标红，日志与状态入 `selfcheck.log` / `selfcheck_status.json`（随提交留痕）。
-- **不再在 workflow 里二次 `git fetch`**：2026-12-19 10:15 实测 runner 连接 github.com 超时 300 秒，反而把整轮采样拖挂。单触发器 + 共用 concurrency 已把撞车概率压到很低，保持默认 checkout，少一个能断的环节。
+- **不再在 workflow 里二次 `git fetch`**：2026-12-19 10:15 实测 runner 连接 github.com 超时 300 秒，反而把整轮采样拖挂。改为 `actions/checkout` 直接 `ref: main`，排队后开始也能拿到最新提交，又不多一个网络步骤。
 - **上游临时异常**（超时/HTTP 522/接口 `code!=200`）：`挂刀监控.py --once` 记日志后以退出码 0 结束、输出 `ok=false`，workflow 不生成半截快照、不记 `.last_sample`、不提交、不标红发失败邮件；下一跳（5 分钟后）gate 仍判定到点会自动重试。真正的代码报错仍会抛异常把 workflow 标红。
 - **看门狗（Cloudflare Worker 内，只留一条）**：每跳读仓库 `.last_sample` 与 `events_extra.json`，若超过「当前档采样间隔 + 20 分钟」没有新的成功采样，推 Bark「挂刀云检｜采样停滞」（60 分钟最多一条）；dispatch 非 204 也推一条「节拍异常」（30 分钟最多一条）。不再查 workflow 运行次数/失败次数，那套是冗余的。
 - **推送失败不吞提醒**：`scan_once` 只有在 Bark 返回成功（或本机通知已弹出）后才写去重状态与 `alerts.csv`；推送失败下一轮重试。

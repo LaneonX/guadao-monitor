@@ -31,7 +31,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # 直接按 main 分支最新提交 checkout：若本轮因上一轮排队，也不会读到旧的 .last_sample；
+      # 同时不做额外的 git fetch 步骤（2026-12-19 该步骤曾因连 github.com 超时 5 分钟拖挂整轮）。
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
