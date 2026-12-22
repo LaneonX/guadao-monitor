@@ -1,5 +1,5 @@
 {
- "checked_at": "2026-12-21 23:05:38",
+ "checked_at": "2026-12-22 23:05:39",
  "ok": true,
  "checks": {
   "push_config": {
@@ -18,20 +18,20 @@
    "interval_min": 60,
    "rounds_today": 15,
    "expected_min": 13,
-   "last_sample": "22:10:38",
-   "due_at": "23:09:38",
-   "overdue_min": -4.0,
+   "last_sample": "22:05:38",
+   "due_at": "23:04:38",
+   "overdue_min": 1.0,
    "fresh_ok": true,
    "snap_match": true,
    "count_ok": true,
-   "last_snapshot": "22:10:52",
+   "last_snapshot": "22:05:55",
    "last_counts": {
     "S": 0,
     "A": 0,
-    "B": 2,
+    "B": 3,
     "C": 2,
-    "D": 6,
-    "n": 10
+    "D": 1,
+    "n": 6
    }
   },
   "silent": {
@@ -50,5 +50,5 @@
    "detail": "core.notify 已调用"
   }
  },
- "summary": "挂刀云检日检｜正常｜采样：今日15轮；最新 22:10，10 条（S0 A0 B2 C2 D6）；节拍：近60分 12 次，最大间隔 5.0 分；三路（采样·节拍·推送）正常，本条即推送实测"
+ "summary": "挂刀云检日检｜正常｜采样：今日15轮；最新 22:05，6 条（S0 A0 B3 C2 D1）；节拍：近60分 12 次，最大间隔 5.0 分；三路（采样·节拍·推送）正常，本条即推送实测"
 }
