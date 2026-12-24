@@ -50,7 +50,7 @@ a{color:#7dd3fc;text-decoration:none}
 <div class="section"><h2>成交跟踪（7 天回查）</h2><pre id="track"></pre></div>
 
 <script>
-const D={"snapshot_file": "快照_2026-12-24.csv", "snapshot_time": "2026-12-24 08:01:08", "age_min": 1, "rows_total": 19, "grade_count": {"S": 0, "A": 0, "B": 9, "C": 2, "D": 8}, "list": [], "near": {"file_time": "2026-12-24 08:01:45", "count": 41, "why": {"7日": 3, "比例": 37, "日成交": 1}}, "funnel": {"rounds": 2, "取回行数": 141, "比例出界": 107, "日成交不足": 3, "7日出界": 11}, "track": {"total": 45, "done": 41, "hit": 39, "hit_rate": 95.1, "avg_ret": 39.0}, "now": "12-24 08:02:14"};
+const D={"snapshot_file": "快照_2026-12-24.csv", "snapshot_time": "2026-12-24 09:04:07", "age_min": 5, "rows_total": 17, "grade_count": {"S": 0, "A": 0, "B": 8, "C": 2, "D": 7}, "list": [], "near": {"file_time": "2026-12-24 09:08:52", "count": 36, "why": {"比例": 32, "7日": 3}}, "funnel": {"rounds": 4, "取回行数": 278, "比例出界": 215, "日成交不足": 7, "7日出界": 18}, "track": {"total": 45, "done": 41, "hit": 39, "hit_rate": 95.1, "avg_ret": 39.0}, "now": "12-24 09:08:52"};
 (function(){
   document.getElementById('sub').textContent=`数据时间 ${D.snapshot_time} · 共 ${D.rows_total} 条 · 页面生成于 ${D.now}`;
   let age=null;
