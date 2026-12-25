@@ -449,6 +449,18 @@ def build_payload(cfg, page=1):
         "ecoTax": 0, "ecoLimit": 9999999,
     }
 
+def extract_page_rows(j):
+    """取接口分页行：兼容旧版 data=[...] 与新版 data={"items":[...],"total":...}。
+    结构不符合预期时抛 UpstreamError（由 main 按上游异常优雅跳过，不标红）。"""
+    d = j.get("data")
+    if isinstance(d, dict):
+        d = d.get("items")
+    if not isinstance(d, list):
+        raise UpstreamError(f"接口 data 结构异常：{type(d).__name__}")
+    if any(not isinstance(x, dict) for x in d):
+        raise UpstreamError("接口 data 列表含非对象条目")
+    return d
+
 def fetch_all(cfg):
     rows = []
     for p in range(1, cfg["runtime"]["max_pages"] + 1):
@@ -457,7 +469,7 @@ def fetch_all(cfg):
             msg = f"接口返回异常 code={j.get('code')} msg={j.get('message')}"
             log(msg)
             raise UpstreamError(msg)
-        page_rows = j.get("data") or []
+        page_rows = extract_page_rows(j)
         rows.extend(page_rows)
         if len(page_rows) < 50:
             break
@@ -1316,7 +1328,7 @@ def fetch_probe(cfg, probe):
         if j.get("code") != 200:
             log(f"近失探测 {probe.get('tag')} 返回异常 code={j.get('code')}")
             break
-        page_rows = j.get("data") or []
+        page_rows = extract_page_rows(j)
         rows.extend(page_rows)
         if len(page_rows) < 50:
             break
