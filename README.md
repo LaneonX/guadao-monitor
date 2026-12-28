@@ -5,8 +5,8 @@
 命中 S 级新标的时通过 Bark 推到手机。
 
 节拍只有一个触发源：Cloudflare Worker `gh-ticker`（cron `*/5 * * * *`，北京时间 08:00–22:59）每 5 分钟调
-GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 决定。GitHub 自带 schedule 已移除
-（实测只跑约 12% 的 tick，2026-12-18 还偶发抢跑造成重复采样/推送冲突）。
+GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 决定。采样 workflow 不使用 GitHub 自带 schedule
+（实测只跑约 12% 的 tick，2026-12-18 还偶发抢跑造成重复采样/推送冲突）；早间云检 `selfcheck.yml` 使用每日两次 schedule + 同日去重。
 
 ## 目录
 
@@ -21,7 +21,7 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 | `gate.py` | 采样节拍闸：按「静默时段 + 今日事件段位」决定这一 tick 要不要真的采样 |
 | `docs/` | GitHub Pages 站点根目录（手机看板，只读，noindex） |
 | `.github/workflows/sample.yml` | 采样任务：checkout → 节拍闸 → 采样 → 看板 → 记时间 → 提交回 main |
-| `selfcheck.py` / `.github/workflows/selfcheck.yml` | 云检日检：每天 23:05–23:50（采样窗外）检查「采样 / 节拍 / 推送」三路并真实发一条 Bark 日检；结果写 `selfcheck.log`、`selfcheck_status.json` |
+| `selfcheck.py` / `.github/workflows/selfcheck.yml` | 早间云检：每天 08:15 / 08:45（北京时间，同日去重）检查昨日「采样 / 节拍 / 推送」三路，异常时先自动探测接口/补采/重试推送；结果写 `selfcheck.log`、`selfcheck_status.json` |
 
 ## 运行节奏（用户 2026-12-08 / 12-16 定）
 
@@ -42,11 +42,12 @@ GitHub `workflow_dispatch` 叫醒本 workflow；真正是否采样由 `gate.py` 
 | `SMIS_AUTH2` | 原脚本里硬编码的 Auth2 |
 | `BARK_URL` | Bark App 首页的推送地址，形如 `https://api.day.app/xxxxxxxx`（末尾可不带 `/`） |
 
-## 自检机制（2026-12-17 起）
+## 自检机制（2026-12-28 起改为早间）
 
-- **日检 `挂刀云检`**：Cloudflare `gh-ticker` 在每天 23:05–23:50（采样窗外已静默）的第一跳 dispatch `selfcheck.yml`（KV `gh:selfcheck_date` 保证一天一次）；此时没有采样运行，不会和采样抢并发位，也不会被下一跳采样顶掉；也可在 Actions 页手动 Run workflow。
-- 日检检查三路：① **采样**——今日轮数是否够（容忍 max(2, 5%)）、最新快照是否跟得上 `.last_sample`、静默时段有没有偷采；② **节拍**——近 60 分钟 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟），23:05 收尾时固定看采样日最后一个完整小时 `[22:00,23:00)`；不再统计当天历史失败次数（已修复的旧失败不应让日检一直标红）；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
-- 全部通过 → 标题「挂刀云检日检｜正常」；任一项不过 → 标题带「异常」且 workflow 标红，日志与状态入 `selfcheck.log` / `selfcheck_status.json`（随提交留痕）。
+- **早间云检 `挂刀云检`**：`selfcheck.yml` 每天北京时间 **08:15 / 08:45** 由 GitHub schedule 触发，同日只实际执行一次（`selfcheck --guard` 检查 `selfcheck_status.json` 的 `run_date` 去重）；检查的是**昨日完整采样日（08:00–23:00）**。旧 Cloudflare `gh-ticker` 23:05–23:50 的夜间 dispatch 会被 `--guard` 忽略；手动触发可在 Actions 页 Run workflow 并勾 `force`。GitHub schedule 偶发延迟仍会执行（`schedule` 事件不受 08–12 点窗口限制）。
+- 日检检查三路：① **采样**——昨日轮数是否够（容忍 max(2, 5%)）、最后一轮 Snapshot 是否及时（按昨日 23:05 收尾口径）、静默时段有没有偷采；② **节拍**——昨日 `[22:00,23:00)` 的 `workflow_dispatch` 次数（≥9）与最大间隔（≤15 分钟）；③ **推送**——config 是否 `notify=true` 且口径含 `S`、`BARK_URL` 是否就位，并实际调用 `挂刀监控.notify()` 发一条日检 Bark（既是报平安也是推送实测）。
+- **自动修复尝试**（发现异常时）：① 采样异常 → 只读探测 smis `/commodity/exchange`；接口正常且今日还没有新采样时自动 dispatch `sample.yml` 补采一轮（若今日已恢复采样则标注无需补采）；② Bark 推送首次失败 → 立即重试一次；③ 签名版本升级（如 40102）、节拍器缺跳、静默偷采、Secrets 缺失等脚本不能安全自行修复的 → 记录未解决项、workflow 标红并 Bark 告警。
+- 全部通过 → 标题「挂刀云检日检｜正常」；昨日异常但自动修复已解决/已触发 →「昨日异常·已自动尝试修复」且退出码 0；仍有未解决项 →「异常」且退出码 1；日志与状态入 `selfcheck.log` / `selfcheck_status.json`（随提交留痕）。
 - **不再在 workflow 里二次 `git fetch`**：2026-12-19 10:15 实测 runner 连接 github.com 超时 300 秒，反而把整轮采样拖挂。改为 `actions/checkout` 直接 `ref: main`，排队后开始也能拿到最新提交，又不多一个网络步骤。
 - **上游临时异常**（超时/HTTP 522/接口 `code!=200`）：`挂刀监控.py --once` 记日志后以退出码 0 结束、输出 `ok=false`，workflow 不生成半截快照、不记 `.last_sample`、不提交、不标红发失败邮件；下一跳（5 分钟后）gate 仍判定到点会自动重试。真正的代码报错仍会抛异常把 workflow 标红。
 - **看门狗（Cloudflare Worker 内，只留一条）**：每跳读仓库 `.last_sample` 与 `events_extra.json`，若超过「当前档采样间隔 + 20 分钟」没有新的成功采样，推 Bark「挂刀云检｜采样停滞」（60 分钟最多一条）；dispatch 非 204 也推一条「节拍异常」（30 分钟最多一条）。不再查 workflow 运行次数/失败次数，那套是冗余的。

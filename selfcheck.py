@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""云端挂刀助手 · 日检（selfcheck）
+"""云端挂刀助手 · 早间日检（selfcheck）
 
-每天 23:05–23:50（北京时间，采样窗外已静默）由 workflow `selfcheck.yml` 运行（Cloudflare 节拍器 dispatch）。
-检查三件事是否正常，并把结果用真实 Bark 通道推一条日检消息（既报平安，也顺带验证推送链路）：
+每天 08:15 / 08:45（北京时间）由 workflow 的 GitHub schedule 触发一次（同日只实际执行一次）。
+旧的 Cloudflare 23:05–23:50 夜间 dispatch 会由 --guard 忽略；若将来重部署 Cloudflare 节拍器，也改到早上。
+检查对象是「昨日」完整采样日（08:00–23:00），三路：
+  1. 采样：昨日该采的轮次够不够、最后一轮是否及时、静默时段有没有偷采；
+  2. 节拍：昨日 22:00–23:00 GitHub Actions 的 workflow_dispatch 是否按 ~5 分钟到达；
+  3. 推送：config 推送口径、BARK_URL 是否就位，并实际发一条日检 Bark（既是报平安也是推送实测）。
 
-  1. 采样：今天该采的轮次数量够不够、最新快照是否跟得上、静默时段（23:00–08:00）有没有偷采；
-  2. 节拍：最近 60 分钟 GitHub Actions 的 workflow_dispatch 是否按 ~5 分钟到达；
-  3. 推送：config 的提醒口径（notify=true、只推 S）、BARK_URL 是否就位，并实际调用 挂刀监控.notify() 发一条日检。
+发现异常时先做安全的自动修复尝试：
+  - 采样异常：实测 smis 接口；接口正常且今日还没有新采样时，自动 dispatch sample.yml 补采一轮；
+  - 推送实测失败：立即重试一次 Bark；
+  - 签名算法升级、节拍器断跳、静默偷采、推送配置缺失等无法由脚本安全修复的 → 标红并 Bark 告警。
 
-结果追加到 selfcheck.log 并写 selfcheck_status.json；任一项不过 → 退出码 1（workflow 标红）+ 推送标题带「异常」。
+结果追加到 selfcheck.log 并写 selfcheck_status.json；所有异常已修复/已触发修复 → 退出码 0，仍有未解决项 → 退出码 1。
 """
 import csv
 import importlib.util
@@ -17,12 +22,14 @@ import json
 import math
 import os
 import sys
+import urllib.error
 import urllib.request
-from datetime import datetime, time as dtime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CST = ZoneInfo("Asia/Shanghai")
+UTC = ZoneInfo("UTC")
 LOG = os.path.join(HERE, "selfcheck.log")
 STATUS = os.path.join(HERE, "selfcheck_status.json")
 REPO = os.environ.get("GITHUB_REPOSITORY") or "LaneonX/guadao-monitor"
@@ -42,16 +49,80 @@ def say(msg):
         pass
 
 
-def gh_get(path):
-    url = "https://api.github.com" + path
-    req = urllib.request.Request(url, headers={
+def load_status():
+    try:
+        with open(STATUS, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def write_output(path, run, reason):
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("run=%s\n" % ("true" if run else "false"))
+            f.write("reason=%s\n" % reason.replace("\n", " "))
+    except Exception:
+        pass
+
+
+def guard():
+    """决定本次触发是否真的执行日检：
+    - force=true：手动强制立即执行（忽略时间窗口与当日去重）；
+    - GitHub schedule：早间定时触发（即使 GitHub 偶发延迟也执行）；
+    - 其他 workflow_dispatch：仅限北京时间 08:00–11:59 且当天尚未检查过
+      （这样旧 Cloudflare Worker 23:05 的夜间触发会被忽略，不会又把云检跑回深夜）。
+    """
+    now = datetime.now(CST)
+    event = (os.environ.get("EVENT_NAME") or "").strip()
+    force = str(os.environ.get("FORCE") or "").strip().lower() in ("1", "true", "yes")
+    run, reason = True, ""
+    if force:
+        reason = "force=true（手动强制）"
+    elif event == "schedule":
+        reason = "GitHub schedule 早间定时"
+    elif 8 <= now.hour < 12:
+        reason = f"workflow_dispatch 早间窗口（{now:%H:%M}）"
+    else:
+        run = False
+        reason = f"{event or 'dispatch'} 非早间窗口（现在 {now:%H:%M}），忽略夜间/非早间触发"
+
+    if run and not force:
+        st = load_status()
+        today_s = now.strftime("%Y-%m-%d")
+        if str(st.get("run_date") or "") == today_s:
+            run = False
+            reason = f"今日已检查过（run_date={today_s}），跳过重复触发"
+
+    print(f"guard: run={'true' if run else 'false'}｜{reason}", flush=True)
+    write_output(os.environ.get("GITHUB_OUTPUT"), run, reason)
+    return 0
+
+
+def gh_headers():
+    return {
         "Authorization": "Bearer " + TOKEN,
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "guadao-selfcheck",
-    })
+    }
+
+
+def gh_get(path):
+    req = urllib.request.Request("https://api.github.com" + path, headers=gh_headers())
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def gh_post(path, payload):
+    data = json.dumps(payload).encode("utf-8")
+    headers = gh_headers()
+    headers["Content-Type"] = "application/json"
+    req = urllib.request.Request("https://api.github.com" + path, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.status
 
 
 def parse_cst(s):
@@ -61,8 +132,15 @@ def parse_cst(s):
         return None
 
 
+def load_core():
+    spec = importlib.util.spec_from_file_location("guadao_core", os.path.join(HERE, "挂刀监控.py"))
+    core = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(core)
+    return core
+
+
 def load_sample_runs(since_utc):
-    """取今天（北京时间）的『挂刀采样』workflow 运行记录，最多翻 4 页。"""
+    """取目标日（北京时间）之后的『挂刀采样』workflow 运行记录，最多翻 4 页。"""
     runs, page = [], 1
     while page <= 4:
         j = gh_get(f"/repos/{REPO}/actions/workflows/sample.yml/runs?per_page=100&page={page}")
@@ -107,11 +185,59 @@ def read_snapshots(d):
     return [(t, stamps[t]) for t in sorted(stamps)]
 
 
-def main():
-    now = datetime.now(CST)
-    today = now.date()
-    checks = {}
-    notes = []
+def probe_upstream(core):
+    """实测 smis 接口是否可用（只读 1 页，不写快照、不记采样时间）。"""
+    if not os.environ.get("SMIS_SIGN_KEY") or not os.environ.get("SMIS_AUTH2"):
+        return False, "缺少 SMIS_SIGN_KEY / SMIS_AUTH2（Secrets 未注入）"
+    try:
+        cfg = core.load_config()
+        j = core.api_post("/commodity/exchange", core.build_payload(cfg, 1))
+        code = j.get("code")
+        if code != 200:
+            return False, f"接口返回异常 code={code} msg={j.get('message', '')}"
+        rows = core.extract_page_rows(j)
+        if not rows:
+            return False, "接口 code=200 但分页为空（可能字段/结构变更）"
+        return True, f"接口探测成功：code=200，首页 {len(rows)} 条"
+    except Exception as ex:
+        return False, f"{type(ex).__name__}: {ex}"
+
+
+def current_sampling_ok(now, interval):
+    """看今天是否已经有新鲜采样（用来决定要不要 dispatch 补采）。"""
+    last = gate.last_sample()
+    if last is None:
+        return False, "无 .last_sample 记录"
+    if last.date() != now.date():
+        return False, f"最后采样还是 {last:%m-%d %H:%M}"
+    age = (now - last).total_seconds() / 60.0
+    if age < -2:
+        return False, f".last_sample 晚于当前时间（{last:%H:%M}）"
+    if age <= interval + 20:
+        return True, f"今日 {last:%H:%M} 已恢复采样（{age:.0f} 分钟前）"
+    return False, f"今日最后采样 {last:%H:%M}，已过去 {age:.0f} 分钟"
+
+
+def dispatch_sample():
+    """自动触发一轮 sample workflow；当前作业与 sample 共用并发锁，会在本作业结束后立即执行。"""
+    if not TOKEN:
+        return False, "缺 GH_TOKEN"
+    try:
+        status = gh_post(f"/repos/{REPO}/actions/workflows/sample.yml/dispatches", {"ref": "main"})
+        if status == 204:
+            return True, "已 dispatch sample.yml（HTTP 204）"
+        return False, f"dispatch 返回 HTTP {status}"
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")[:120]
+        return False, f"dispatch HTTP {e.code}: {body}"
+    except Exception as ex:
+        return False, f"dispatch {type(ex).__name__}: {ex}"
+
+
+def collect_checks(now, day):
+    """检查目标日（昨日或今日）的采样 / 静默 / 节拍 / 推送配置；返回 checks, snap, notes, 元数据。"""
+    checks, notes = {}, []
+    label = "昨日" if day < now.date() else "今日"
 
     # ---------- 配置与推送口径 ----------
     try:
@@ -127,130 +253,239 @@ def main():
         checks["push_config"] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
 
     # ---------- 采样 ----------
-    lv, wname = gate.today_level(today)
+    d_ws = datetime.combine(day, dtime(8, 0), tzinfo=CST)
+    d_we = datetime.combine(day, dtime(23, 0), tzinfo=CST)
+    check_at = d_we + timedelta(minutes=5)  # 模拟目标日 23:05 收尾检查
+    lv, wname = gate.today_level(day)
     interval = gate.CADENCE[lv]
-    snap = read_snapshots(today)
+    snap = read_snapshots(day)
     rounds = len(snap)
     last_snap_t, last_cnt = (snap[-1] if snap else (None, None))
-    last = gate.last_sample()
-    ws = datetime.combine(today, dtime(8, 0), tzinfo=CST)
-    we = datetime.combine(today, dtime(23, 0), tzinfo=CST)
-    in_window = ws <= now < we
     try:
-        # 23:05 收尾检查时按整日采样窗（08:00–23:00）核算，仍检查今天最后一轮是否及时；
-        # 只有 08:00 前（正常不会被触发）才略过采样检查。
-        if now >= ws:
-            due = ws if (last is None or last < ws) else last + timedelta(minutes=interval - gate.GRACE_MIN)
-            overdue = (now - due).total_seconds() / 60.0
+        expected = 1 + int(((d_we - d_ws).total_seconds() / 60.0 - 1.0) // interval)
+        tol = max(2, math.ceil(expected * 0.05))
+        fresh_ok = False
+        due = None
+        overdue = None
+        if last_snap_t is not None:
+            due = last_snap_t + timedelta(minutes=interval - gate.GRACE_MIN)
+            overdue = (check_at - due).total_seconds() / 60.0
             fresh_ok = overdue <= 20.0
-            snap_match = bool(last_snap_t and last and abs((last_snap_t - last).total_seconds()) <= 20 * 60)
-            elapsed = min((now - ws).total_seconds() / 60.0, (we - ws).total_seconds() / 60.0 - 1.0)
-            expected = 1 + int(elapsed // interval)
-            tol = max(2, math.ceil(expected * 0.05))
-            count_ok = rounds >= expected - tol
-            checks["sampling"] = {
-                "ok": bool(fresh_ok and snap_match and count_ok),
-                "in_window": in_window,
-                "level": lv, "window_name": wname, "interval_min": interval,
-                "rounds_today": rounds, "expected_min": expected - tol,
-                "last_sample": last.strftime("%H:%M:%S") if last else None,
-                "due_at": due.strftime("%H:%M:%S"), "overdue_min": round(overdue, 1),
-                "fresh_ok": fresh_ok, "snap_match": snap_match, "count_ok": count_ok,
-                "last_snapshot": last_snap_t.strftime("%H:%M:%S") if last_snap_t else None,
-                "last_counts": last_cnt,
-            }
-            if not fresh_ok:
-                notes.append(f"采样滞后：{last.strftime('%H:%M') if last else '无记录'} 后已超点 {overdue:.0f} 分钟")
-            if not snap_match:
-                notes.append("最新快照时间与 .last_sample 对不上")
-            if not count_ok:
-                notes.append(f"今日只采 {rounds} 轮（应≥{expected - tol}）")
-        else:
-            checks["sampling"] = {"ok": True, "level": lv, "interval_min": interval,
-                                  "rounds_today": rounds, "note": "08:00 前，只查静默"}
+        snap_match = bool(last_snap_t and last_snap_t.date() == day)
+        count_ok = rounds >= expected - tol
+        checks["sampling"] = {
+            "ok": bool(fresh_ok and snap_match and count_ok),
+            "target_date": str(day),
+            "level": lv, "window_name": wname, "interval_min": interval,
+            "rounds_day": rounds, "expected_min": expected - tol,
+            "last_sample": last_snap_t.strftime("%H:%M:%S") if last_snap_t else None,
+            "due_at": due.strftime("%H:%M:%S") if due else None,
+            "overdue_min": round(overdue, 1) if overdue is not None else None,
+            "fresh_ok": fresh_ok, "snap_match": snap_match, "count_ok": count_ok,
+            "last_snapshot": last_snap_t.strftime("%H:%M:%S") if last_snap_t else None,
+            "last_counts": last_cnt,
+        }
+        if last_snap_t is None:
+            notes.append(f"{label}无快照（{day:%m-%d} 没有任何采样）")
+        elif not fresh_ok:
+            notes.append(f"采样滞后：最后一轮 {last_snap_t:%H:%M}，收尾检查超点 {overdue:.0f} 分钟")
+        if not snap_match:
+            notes.append(f"{label}最新快照日期对不上")
+        if not count_ok:
+            notes.append(f"{label}只采 {rounds} 轮（应≥{expected - tol}）")
     except Exception as ex:
         checks["sampling"] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
         notes.append("采样检查出错")
 
-    # 静默时段有没有偷采（今天的快照里，00:00–08:00 或 23:00 之后）
+    # ---------- 静默时段有没有偷采 ----------
     intrusions = [t.strftime("%H:%M:%S") for t, _ in snap if not (dtime(8, 0) <= t.time() < dtime(23, 0))]
-    checks["silent"] = {"ok": len(intrusions) == 0, "intrusions": intrusions}
+    checks["silent"] = {"ok": len(intrusions) == 0, "target_date": str(day), "intrusions": intrusions}
     if intrusions:
-        notes.append("静默时段有采样：" + ", ".join(intrusions[:3]))
+        notes.append(f"{label}静默时段有采样：" + ", ".join(intrusions[:3]))
 
     # ---------- 节拍 / 运行 ----------
     try:
         if not TOKEN:
             raise RuntimeError("缺 GH_TOKEN（workflow 未给 actions: read 权限？）")
-        day_start_utc = ws.astimezone(ZoneInfo("UTC"))
-        runs = load_sample_runs(day_start_utc)
+        runs = load_sample_runs(d_ws.astimezone(UTC))
         disp = []
         for r in runs:
             c = parse_cst(r.get("created_at"))
-            if c is None:
+            if c is None or c.date() != day:
                 continue
             if r.get("event") == "workflow_dispatch":
                 disp.append(c)
-        # 23:05 收尾检查时采样窗已结束，固定看 [22:00, 23:00) 这一个完整小时，避免检查跑得越晚近 60 分钟越少而误判。
-        if now >= we:
-            recent = sorted(t for t in disp if we - timedelta(minutes=60) <= t < we)
-        else:
-            recent = sorted(t for t in disp if t >= now - timedelta(minutes=60))
+        recent = sorted(t for t in disp if d_we - timedelta(minutes=60) <= t < d_we)
         gaps = [(recent[i] - recent[i - 1]).total_seconds() / 60.0 for i in range(1, len(recent))]
         max_gap = max(gaps) if gaps else None
-        # 期望 12 次/小时（[22:00,23:00) 完整小时，或日间近 60 分钟）；允许少 3 次（≥9 次）
         cadence_ok = len(recent) >= 9 and max_gap is not None and max_gap <= 15.0
         checks["workflow"] = {
             "ok": bool(cadence_ok),
-            "dispatch_runs_today": len(disp),
+            "target_date": str(day),
+            "dispatch_runs_day": len(disp),
             "last60_dispatch": len(recent), "last60_max_gap_min": round(max_gap, 1) if max_gap is not None else None,
             "recent_gap_ok": cadence_ok,
         }
         if not cadence_ok:
-            notes.append(f"节拍异常：近60分钟 dispatch {len(recent)} 次，最大间隔 {max_gap if max_gap is None else round(max_gap, 1)} 分钟")
+            notes.append(f"节拍异常：{label}22:00–23:00 dispatch {len(recent)} 次，最大间隔 {max_gap if max_gap is None else round(max_gap, 1)} 分钟")
     except Exception as ex:
         checks["workflow"] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
         notes.append("节拍检查出错")
 
-    # ---------- 推送实测（用生产同一条 notify → Bark 路径） ----------
-    ok_all_before_push = all(v.get("ok") for v in checks.values())
-    head = f"挂刀云检日检｜{'正常' if ok_all_before_push else '异常'}"
-    sl = checks.get("sampling", {})
-    wf = checks.get("workflow", {})
-    if sl.get("last_counts"):
-        c = sl["last_counts"]
-        snap_txt = f"{sl.get('last_snapshot', '-')[:5]}，{c['n']} 条（S{c['S']} A{c['A']} B{c['B']} C{c['C']} D{c['D']}）"
+    meta = {"label": label, "lv": lv, "wname": wname, "interval": interval,
+            "rounds": rounds, "last_cnt": last_cnt, "last_snap_t": last_snap_t}
+    return checks, snap, notes, meta
+
+
+def attempt_repairs(failed, checks, now, core, interval):
+    """对可恢复的失败做安全的自动修复尝试，返回 repairs 记录。"""
+    rep = {"attempted": False, "ok": False, "resolved": [], "unresolved": list(failed),
+           "actions": [], "details": {}}
+    failed = list(failed)
+    if not failed:
+        return rep
+
+    def resolve(name, detail):
+        if name in rep["unresolved"]:
+            rep["unresolved"].remove(name)
+        if name not in rep["resolved"]:
+            rep["resolved"].append(name)
+        rep["details"][name] = detail
+
+    if "sampling" in failed:
+        rep["attempted"] = True
+        ok_probe, pmsg = probe_upstream(core)
+        if ok_probe:
+            cur_ok, cmsg = current_sampling_ok(now, interval)
+            if cur_ok:
+                rep["actions"].append(f"接口探测成功；{cmsg}，无需补采")
+                resolve("sampling", f"{pmsg}；{cmsg}")
+            else:
+                ok_disp, dmsg = dispatch_sample()
+                rep["actions"].append(f"{pmsg}；{dmsg}")
+                if ok_disp:
+                    resolve("sampling", f"{pmsg}；{dmsg}")
+                else:
+                    rep["details"]["sampling"] = f"{pmsg}；{dmsg}"
+        else:
+            rep["actions"].append(f"接口探测失败：{pmsg}")
+            rep["details"]["sampling"] = pmsg
+
+    if "workflow" in failed:
+        rep["details"]["workflow"] = (
+            f"节拍器缺跳无法由仓库脚本直接修复：{checks.get('workflow', {}).get('error') or '需检查 Cloudflare Worker / Actions 队列'}"
+        )
+    if "push_config" in failed:
+        rep["details"]["push_config"] = "推送配置/Secret 缺失，脚本不能自行修改 Secrets"
+    if "silent" in failed:
+        rep["details"]["silent"] = "静默时段偷采属于历史记录，不能事后抹掉，需排查触发源"
+
+    rep["ok"] = bool(rep["attempted"] and not rep["unresolved"])
+    return rep
+
+
+def main():
+    now = datetime.now(CST)
+    today = now.date()
+    # 早间云检固定检查「昨日」完整采样日（08:00–23:00）；即使 GitHub schedule 延迟或手动 force 也查昨日，
+    # 避免下午/晚上跑时把尚未结束的今天误判成缺轮次。
+    day = today - timedelta(days=1)
+    label = "昨日"
+
+    core = load_core()
+    checks, snap, notes, meta = collect_checks(now, day)
+    lv, wname, interval = meta["lv"], meta["wname"], meta["interval"]
+    rounds, last_cnt, last_snap_t = meta["rounds"], meta["last_cnt"], meta["last_snap_t"]
+
+    pre_failed = [k for k, v in checks.items() if not v.get("ok")]
+    day_ok = not pre_failed
+    rep = attempt_repairs(pre_failed, checks, now, core, interval) if pre_failed else {
+        "attempted": False, "resolved": [], "unresolved": [], "actions": [], "details": {}
+    }
+
+    # 先按修复结果确定标题与正文；最后一通 Bark 既报结果，也是一次真实推送实测。
+    pre_resolved_ok = not rep["unresolved"]
+    if day_ok:
+        title = "挂刀云检日检｜正常"
+    elif pre_resolved_ok:
+        title = f"挂刀云检日检｜{label}异常·已自动尝试修复"
     else:
-        snap_txt = "今日暂无快照"
+        title = "挂刀云检日检｜异常"
+
+    if last_cnt:
+        c = last_cnt
+        snap_txt = f"{meta['last_snap_t']:%H:%M}，{c['n']} 条（S{c['S']} A{c['A']} B{c['B']} C{c['C']} D{c['D']}）"
+    else:
+        snap_txt = f"{label}暂无快照"
+
+    wf = checks.get("workflow", {})
     body_lines = [
-        f"{today:%m-%d} {lv}档（{wname}）·每{interval}分钟",
-        f"采样：今日{rounds}轮；最新 {snap_txt}",
-        f"节拍：近60分 {wf.get('last60_dispatch', '-')} 次，最大间隔 {wf.get('last60_max_gap_min', '-')} 分",
+        f"{day:%m-%d} {lv}档（{wname}）·每{interval}分钟",
+        f"采样：{label}{rounds}轮；最新 {snap_txt}",
+        f"节拍：{label}22:00–23:00 dispatch {wf.get('last60_dispatch', '-')} 次，最大间隔 {wf.get('last60_max_gap_min', '-')} 分",
     ]
     if notes:
-        body_lines.append("异常：" + "；".join(notes)[:160])
+        body_lines.append("异常：" + "；".join(notes)[:180])
     else:
         body_lines.append("三路（采样·节拍·推送）正常，本条即推送实测")
-    body = "\n".join(body_lines)
+    if rep["actions"]:
+        body_lines.append("自动修复：" + "；".join(rep["actions"])[:180])
+    if rep["unresolved"]:
+        body_lines.append("未解决：" + "、".join(rep["unresolved"]) + "（需人工处理）")
+    elif rep["attempted"]:
+        body_lines.append("已自动触发修复，下轮云检会复核")
 
-    push = {"ok": False, "detail": ""}
+    # ---------- 推送实测（生产同一条 notify → Bark 路径） ----------
+    initial_push_ok = False
+    push_detail = ""
     try:
-        spec = importlib.util.spec_from_file_location("guadao_core", os.path.join(HERE, "挂刀监控.py"))
-        core = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(core)
-        push["ok"] = bool(core.notify(head, body))
-        push["detail"] = "core.notify 已调用"
+        initial_push_ok = bool(core.notify(title, "\n".join(body_lines)))
+        push_detail = "core.notify 已调用"
     except Exception as ex:
-        push["detail"] = f"{type(ex).__name__}: {ex}"
-        notes.append("推送实测抛异常")
-    checks["push_live"] = push
-    if not push["ok"]:
-        notes.append("Bark 推送实测失败")
+        push_detail = f"{type(ex).__name__}: {ex}"
 
-    ok = all(v.get("ok") for v in checks.values())
-    title = f"挂刀云检日检｜{'正常' if ok else '异常'}"
+    if initial_push_ok:
+        checks["push_live"] = {"ok": True, "detail": push_detail}
+    else:
+        # 推送失败：自动重试一次
+        rep["attempted"] = True
+        rep["actions"].append("Bark 推送首次失败，自动重试一次")
+        retry_ok = False
+        retry_detail = ""
+        try:
+            retry_ok = bool(core.notify(title, "\n".join(body_lines)))
+            retry_detail = "重试 core.notify 已调用"
+        except Exception as ex:
+            retry_detail = f"重试异常 {type(ex).__name__}: {ex}"
+        checks["push_live"] = {"ok": bool(retry_ok),
+                               "detail": f"首次失败；{retry_detail}" if retry_ok else f"首次失败；重试仍失败：{retry_detail}"}
+        if retry_ok:
+            if "push_live" not in rep["resolved"]:
+                rep["resolved"].append("push_live")
+            rep["details"]["push_live"] = "首次失败，自动重试成功"
+            body_lines.append("自动修复：Bark 推送首次失败，自动重试成功")
+        else:
+            if "push_live" not in rep["unresolved"]:
+                rep["unresolved"].append("push_live")
+            rep["details"]["push_live"] = "首次与重试均失败"
+            body_lines.append("未解决：push_live（Bark 首次与重试均失败）")
+        rep["ok"] = bool(rep["attempted"] and not rep["unresolved"])
+
+    final_ok = bool(pre_resolved_ok and checks["push_live"]["ok"])
+    if not final_ok and title.endswith("｜正常"):
+        title = "挂刀云检日检｜异常"
+
     summary = f"{title}｜" + "；".join(body_lines[1:])
-    status = {"checked_at": now.strftime("%Y-%m-%d %H:%M:%S"), "ok": ok, "checks": checks, "summary": summary}
+    status = {
+        "checked_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "run_date": today.isoformat(),
+        "target_date": day.isoformat(),
+        "day_ok": bool(day_ok and checks["push_live"]["ok"]),
+        "ok": final_ok,
+        "checks": checks,
+        "repairs": rep,
+        "summary": summary,
+    }
     try:
         with open(STATUS, "w", encoding="utf-8") as f:
             json.dump(status, f, ensure_ascii=False, indent=1)
@@ -258,9 +493,15 @@ def main():
         pass
     for line in body_lines:
         say(line)
+    if rep["actions"]:
+        say("自动修复记录：" + "；".join(rep["actions"]))
+    if rep["unresolved"]:
+        say("未解决项：" + "、".join(rep["unresolved"]))
     say(summary)
-    return 0 if ok else 1
+    return 0 if final_ok else 1
 
 
 if __name__ == "__main__":
+    if "--guard" in sys.argv:
+        sys.exit(guard())
     sys.exit(main())

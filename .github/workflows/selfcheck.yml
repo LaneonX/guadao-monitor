@@ -1,14 +1,23 @@
 name: 挂刀云检
 
-# 每天 23:05–23:50（北京时间，采样窗外已静默）体检一次：采样 / 节拍 / Bark 推送三条链路是否正常。
-# 唯一触发：Cloudflare Worker「gh-ticker」在 23:05–23:50 之间的第一跳调 workflow_dispatch。
-# 放在静默时段，不占用采样并发位，也不会被后续采样排队顶掉。
+# 每天 08:15 / 08:45（北京时间）由 GitHub schedule 触发，同日只实际执行一次；
+# 检查昨日完整采样日（08:00–23:00）的采样 / 节拍 / 推送三路。
+# 旧 Cloudflare Worker「gh-ticker」23:05–23:50 的夜间 dispatch 会由 --guard 忽略；
+# 若将来重部署 Cloudflare 节拍器，也改到早上 08:10–08:50（见 cf-ticker/index.js）。
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: "强制立即执行（跳过早间窗口与当日去重）"
+        type: boolean
+        default: false
+  schedule:
+    - cron: '15 0 * * *'   # 北京时间 08:15
+    - cron: '45 0 * * *'   # 北京时间 08:45（首轮错过时兜底；同日去重）
 
 permissions:
   contents: write
-  actions: read
+  actions: write
 
 # 与采样 workflow 共用同一把锁，避免日检和采样同时提交/推送。
 concurrency:
@@ -18,6 +27,11 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   PYTHONIOENCODING: utf-8
+  SMIS_SIGN_KEY: ${{ secrets.SMIS_SIGN_KEY }}
+  SMIS_AUTH2: ${{ secrets.SMIS_AUTH2 }}
+  BARK_URL: ${{ secrets.BARK_URL }}
+  GH_TOKEN: ${{ github.token }}
+  EVENT_NAME: ${{ github.event_name }}
 
 jobs:
   selfcheck:
@@ -32,14 +46,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 日检（采样·节拍·推送实测）
+      - name: 早间窗口与当日去重检查
+        id: guard
         env:
-          GH_TOKEN: ${{ github.token }}
-          BARK_URL: ${{ secrets.BARK_URL }}
+          FORCE: ${{ inputs.force == true }}
+        run: python selfcheck.py --guard
+
+      - name: 早间日检（采样·节拍·推送；异常自动尝试修复）
+        if: steps.guard.outputs.run == 'true'
         run: python selfcheck.py
 
       - name: 提交自检留痕
-        if: always()
+        if: always() && steps.guard.outputs.run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -47,6 +65,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "自检无新增留痕"
           else
-            git commit -m "selfcheck: 云检 $(date '+%Y-%m-%d %H:%M')"
+            git commit -m "selfcheck: 早间云检 $(date '+%Y-%m-%d %H:%M')"
             git push -q
           fi
