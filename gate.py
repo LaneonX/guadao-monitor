@@ -28,7 +28,13 @@ CADENCE = {"S": 5, "A": 5, "B": 30, "C": 60, "D": 60}
 GRACE_MIN = 1.0                 # 节拍对齐宽限（分钟）
 
 
+GAME_LABELS = {"cs": "CS2", "dota2": "Dota2"}
+
+
 def today_level(d=None):
+    """返回 (采样节拍等级, 时段名称/分游戏评级)。
+    分游戏评级时取「最急」的一档（5 < 30 < 60 分钟），因为一次抓取同时覆盖 CS2 与 Dota2；
+    旧数据只有单一 level 时保持兼容。"""
     d = d or datetime.now(CST).date()
     try:
         with open(os.path.join(HERE, "events_extra.json"), encoding="utf-8-sig") as f:
@@ -41,9 +47,23 @@ def today_level(d=None):
             except Exception:
                 continue
             if s <= d <= e:
+                name = str(w.get("name") or "")
+                levels = w.get("levels")
+                pairs = []
+                if isinstance(levels, dict):
+                    for k, v in levels.items():
+                        lv = str(v or "").upper()
+                        if lv in CADENCE:
+                            pairs.append((str(k), lv))
+                if pairs:
+                    eff = min((lv for _k, lv in pairs), key=lambda x: CADENCE[x])
+                    detail = " / ".join(
+                        f"{GAME_LABELS.get(k, k)} {lv}" for k, lv in pairs
+                    )
+                    return eff, f"{name}｜{detail}"
                 lv = str(w.get("level") or "").upper()
                 if lv in CADENCE:
-                    return lv, str(w.get("name") or "")
+                    return lv, name
     except Exception as ex:
         print("读事件日历失败，按 A 档处理：", ex)
     return "A", "（未落入任何时段窗，默认按 A 档）"

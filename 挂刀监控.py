@@ -9,7 +9,7 @@ Steam 挂刀监控（数据源 smis.club）
     python 挂刀监控.py --loop     持续轮询（间隔见 config.json）
     python 挂刀监控.py --test     发一条测试通知
 """
-import base64, csv, json, os, re, shutil, subprocess, sys, time
+import base64, csv, hashlib, json, os, re, shutil, subprocess, sys, time
 import urllib.request, urllib.error, urllib.parse
 from datetime import date, datetime, timedelta
 
@@ -23,6 +23,7 @@ API_BASE = "https://smis.club/api"
 # 2026-12-16 GitHub Actions 版：站点鉴权常量不再写进公开仓库，改从 Secrets 注入
 SIGN_KEY = os.environ.get("SMIS_SIGN_KEY", "").encode("utf-8")
 AUTH2 = os.environ.get("SMIS_AUTH2", "")
+SERVER_OFFSET_MS = 0
 APPID = {"cs2": "730", "dota2": "570"}
 # S = 值得下手（A 里的优等生）；A = 可以看；B = 只记录；C = 分数不够；D = 踩了风险闸
 GRADE_ORDER = {"S": 0, "A": 1, "B": 2, "C": 3, "D": 4}
@@ -126,9 +127,30 @@ def gh_output(key, value):
             pass
 
 
-def auth_token(ms=None):
-    ms = str(int(time.time() * 1000) if ms is None else ms).encode()
-    return base64.b64encode(_cbc(ms, SIGN_KEY, SIGN_KEY)).decode()
+def auth_token(msg):
+    """站点 v2 签名：AES-CBC( v2|毫秒时间戳|4字节随机hex|SHA256(方法\n路径\n查询串\n请求体)前16位 )。"""
+    return base64.b64encode(_cbc(msg.encode("utf-8"), SIGN_KEY, SIGN_KEY)).decode("utf-8")
+
+def auth_headers(method, path, query="", body=""):
+    ts = str(int(time.time() * 1000 + SERVER_OFFSET_MS))
+    nonce = os.urandom(4).hex()
+    raw = f"{method.upper()}\n{path}\n{query}\n{body}"
+    sig = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    return {"Auth": auth_token(f"v2|{ts}|{nonce}|{sig}"), "Auth2": AUTH2}
+
+def _set_server_time(ms):
+    global SERVER_OFFSET_MS
+    SERVER_OFFSET_MS = int(ms) - int(time.time() * 1000)
+
+def _sync_server_date(date_header):
+    try:
+        from email.utils import parsedate_to_datetime
+        if date_header:
+            dt = parsedate_to_datetime(date_header)
+            if dt is not None:
+                _set_server_time(dt.timestamp() * 1000)
+    except Exception:
+        pass
 
 # ---------------- 日志 ----------------
 def log(msg):
@@ -342,23 +364,44 @@ def load_config():
 
 # ---------------- 接口 ----------------
 def api_post(path, payload, timeout=25):
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Origin": "https://smis.club",
-        "Referer": "https://smis.club/exchange",
-        "Auth": auth_token(),
-        "Auth2": AUTH2,
-        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
-    }
+    body_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    body = body_text.encode("utf-8")
     last = None
+    clock_retried = False
     for _ in range(3):
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Origin": "https://smis.club",
+            "Referer": "https://smis.club/exchange",
+            "Auth": auth_headers("POST", path, "", body_text)["Auth"],
+            "Auth2": AUTH2,
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                           "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+        }
         try:
             req = urllib.request.Request(API_BASE + path, data=body, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as r:
+                _sync_server_date(r.headers.get("Date"))
                 return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code == 401:
+                raw = e.read().decode("utf-8", "replace")
+                try:
+                    j = json.loads(raw)
+                except Exception:
+                    j = {}
+                if j.get("code") == 40101 and not clock_retried:
+                    st = (j.get("data") or {}).get("serverTime")
+                    if st:
+                        _set_server_time(st)
+                    clock_retried = True
+                    continue
+                if j.get("code") == 40102:
+                    raise UpstreamError(f"接口签名版本已过期（40102）：{j.get('message', '')}") from e
+                raise UpstreamError(f"接口鉴权失败（{e.code}）：{j.get('message', raw[:120])}") from e
+            time.sleep(1.5)
         except Exception as e:
             last = e
             time.sleep(1.5)
@@ -369,20 +412,23 @@ def kline_position(cid, platform="steam", days=60, timeout=20):
     返回 (位置%, 区间下沿, 区间上沿)；取不到就返回 (None, None, None)。
     用途：判断这笔是不是买在阶段顶部——30 日涨跌看不出“慢慢涨了两个月”的高位。
     默认 60 日：90 日会把更早的高点算进来，把当前位置稀释掉。"""
+    query = "id=%s&platform=%s" % (cid, platform)
+    h = auth_headers("GET", "/commodity/history/kline", query, "")
     headers = {
         "Accept": "application/json",
         "Origin": "https://smis.club",
         "Referer": "https://smis.club/commodity/%s" % cid,
-        "Auth": auth_token(),
+        "Auth": h["Auth"],
         "Auth2": AUTH2,
         "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
     }
     try:
         req = urllib.request.Request(
-            "%s/commodity/history/kline?id=%s&platform=%s" % (API_BASE, cid, platform),
+            "%s/commodity/history/kline?%s" % (API_BASE, query),
             headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
+            _sync_server_date(r.headers.get("Date"))
             d = json.loads(r.read().decode("utf-8")).get("data") or []
         if len(d) < 5 or not d[0] or not d[4]:
             return None, None, None
@@ -554,6 +600,7 @@ WINDOW_LEVELS = {
     "C": ("建议封仓", "大促前缘/事件冲击，别开新仓", "#C2410C"),
     "D": ("禁忌", "抛压峰值，严禁买入", "#B91C1C"),
 }
+WINDOW_GAME_LABELS = {"cs": "CS2", "dota2": "Dota2"}
 WEEKDAY_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
 def _parse_ymd(v):
@@ -561,6 +608,24 @@ def _parse_ymd(v):
         return date.fromisoformat(str(v))
     except Exception:
         return None
+
+def window_levels(w):
+    """时段窗按游戏拆分等级：返回 [(key, 显示名, 等级)]。
+    优先读取 windows[].levels（cs/dota2 各自评级）；旧数据无 levels 时回退到 level。"""
+    if not isinstance(w, dict):
+        return []
+    levels = w.get("levels")
+    if isinstance(levels, dict) and levels:
+        order = [k for k in ("cs", "dota2") if k in levels]
+        order += [k for k in levels if k not in order]
+        out = []
+        for k in order:
+            lv = str(levels.get(k) or "").upper()
+            if lv:
+                out.append((k, WINDOW_GAME_LABELS.get(k, str(k)), lv))
+        return out
+    lv = str(w.get("level") or "").upper()
+    return [("all", "通用", lv)] if lv else []
 
 def window_at(cfg, today=None):
     """返回今天所处的买入时段窗（dict），没有就 None"""
@@ -572,13 +637,17 @@ def window_at(cfg, today=None):
     return None
 
 def window_brief(cfg, today=None):
-    """一句话：今日等级 + 建议"""
+    """一句话：今日时段 + 各游戏等级（不把不同游戏混成一个等级）"""
     w = window_at(cfg, today)
     if not w:
         return ""
-    lv = str(w.get("level", "")).upper()
-    lab, advice, _ = WINDOW_LEVELS.get(lv, ("", "", ""))
-    return f"今日时段 {lv}（{lab}）：{advice}"
+    parts = []
+    for _key, label, lv in window_levels(w):
+        lab, _advice, _col = WINDOW_LEVELS.get(lv, ("", "", ""))
+        parts.append(f"{label} {lv}（{lab}）" if lab else f"{label} {lv}")
+    if not parts:
+        return ""
+    return f"今日时段｜{w.get('name', '')}：{' / '.join(parts)}"
 
 def next_windows(cfg, today=None, n=3):
     """未来最近的 n 个时段窗（不含今天所在的那个）"""
@@ -603,14 +672,19 @@ def audit_calendar(cfg, today=None, write=True):
     wins = []
     for w in cfg.get("windows") or []:
         s, e = _parse_ymd(w.get("start")), _parse_ymd(w.get("end"))
+        lvs = window_levels(w)
         if not s or not e:
             issues.append(f"时段窗日期不合法：{w.get('name')}")
         elif e < s:
             issues.append(f"时段窗结束早于开始：{w.get('name')}")
-        elif str(w.get("level", "")).upper() not in WINDOW_LEVELS:
-            issues.append(f"时段窗等级不认识：{w.get('name')} → {w.get('level')}")
+        elif not lvs:
+            issues.append(f"时段窗缺少等级：{w.get('name')}")
         else:
-            wins.append((s, e, w))
+            bad = [f"{label} {lv}" for _k, label, lv in lvs if lv not in WINDOW_LEVELS]
+            if bad:
+                issues.append(f"时段窗等级不认识：{w.get('name')} → {', '.join(bad)}")
+            else:
+                wins.append((s, e, w))
     wins.sort(key=lambda x: x[0])
     for a, b in zip(wins, wins[1:]):
         if b[0] <= a[1]:
@@ -633,7 +707,12 @@ def audit_calendar(cfg, today=None, write=True):
         if ev.get("unconfirmed") and s >= today and (s - today).days <= 60:
             issues.append(f"待官宣事件临近 60 天，需核实：{ev.get('name')}（{s}）")
         if ev.get("buy_risk") and s >= today:
-            hit = [w for (ws, we, w) in wins if ws <= s <= we and str(w.get("level")).upper() == "D"]
+            hit = []
+            for (ws, we, w) in wins:
+                if ws <= s <= we:
+                    lvset = {lv for _k, _label, lv in window_levels(w)}
+                    if "D" in lvset:
+                        hit.append(w)
             if not hit:
                 issues.append(f"大促事件没有对应 D 窗：{ev.get('name')}（{s} 开幕）")
     if issues and write:
@@ -1455,21 +1534,24 @@ def kline_series(cid, platform="steam", timeout=20, retries=2):
     """取日线的 (时间戳ms, 收盘价) 序列；取不到返回 []。
     超时重试：smis 日线接口偶尔 20s 不响应（2026-11-26 20:28 id=80716 就超时过一次，
     结果 A 级标的的回溯整行变灰，看着像“没触发”，实际是网络没回来）"""
-    headers = {
-        "Accept": "application/json",
-        "Origin": "https://smis.club",
-        "Referer": "https://smis.club/commodity/%s" % cid,
-        "Auth": auth_token(),
-        "Auth2": AUTH2,
-        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
-    }
+    query = "id=%s&platform=%s" % (cid, platform)
     for attempt in range(retries + 1):
         try:
+            h = auth_headers("GET", "/commodity/history/kline", query, "")
+            headers = {
+                "Accept": "application/json",
+                "Origin": "https://smis.club",
+                "Referer": "https://smis.club/commodity/%s" % cid,
+                "Auth": h["Auth"],
+                "Auth2": AUTH2,
+                "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+            }
             req = urllib.request.Request(
-                "%s/commodity/history/kline?id=%s&platform=%s" % (API_BASE, cid, platform),
+                "%s/commodity/history/kline?%s" % (API_BASE, query),
                 headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as r:
+                _sync_server_date(r.headers.get("Date"))
                 d = json.loads(r.read().decode("utf-8")).get("data") or []
             if not d or len(d) < 3:
                 return []
