@@ -41,6 +41,26 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: 云主机心跳监控（停更 >60 分钟自动 Bark 预警）
+        id: cloud_watch
+        if: ${{ inputs.test_push != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python cloud_watch.py
+
+      - name: 提交云主机告警状态
+        if: ${{ inputs.test_push != true && steps.cloud_watch.outputs.changed == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cloud_watch_state.json
+          if git diff --cached --quiet; then
+            echo "无状态变化"
+          else
+            git commit -m "watch: 云主机心跳状态 $(date '+%Y-%m-%d %H:%M')"
+            git push
+          fi
+
       - name: 判断本轮要不要采样（静默时段 + 今日段位频率）
         id: gate
         if: ${{ inputs.test_push != true }}
