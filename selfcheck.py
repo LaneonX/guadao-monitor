@@ -4,10 +4,11 @@
 
 每天 08:15 / 08:45（北京时间）由 workflow 的 GitHub schedule 触发一次（同日只实际执行一次）。
 旧的 Cloudflare 23:05–23:50 夜间 dispatch 会由 --guard 忽略；若将来重部署 Cloudflare 节拍器，也改到早上。
-检查对象是「昨日」完整采样日（08:00–23:00），三路：
+检查对象是「昨日」完整采样日（08:00–23:00），四路：
   1. 采样：昨日该采的轮次够不够、最后一轮是否及时、静默时段有没有偷采；
   2. 节拍：昨日 22:00–23:00 GitHub Actions 的 workflow_dispatch 是否按 ~5 分钟到达；
-  3. 推送：config 推送口径、BARK_URL 是否就位，并实际发一条日检 Bark（既是报平安也是推送实测）。
+  3. 云主机：cloud-hb 分支心跳是否在 24 小时内（hd_sampling 每轮成功后上报）；
+  4. 推送：config 推送口径、BARK_URL 是否就位，并实际发一条日检 Bark（既是报平安也是推送实测）。
 
 发现异常时先做安全的自动修复尝试：
   - 采样异常：实测 smis 接口；接口正常且今日还没有新采样时，自动 dispatch sample.yml 补采一轮；
@@ -16,6 +17,7 @@
 
 结果追加到 selfcheck.log 并写 selfcheck_status.json；所有异常已修复/已触发修复 → 退出码 0，仍有未解决项 → 退出码 1。
 """
+import base64
 import csv
 import importlib.util
 import json
@@ -32,6 +34,9 @@ CST = ZoneInfo("Asia/Shanghai")
 UTC = ZoneInfo("UTC")
 LOG = os.path.join(HERE, "selfcheck.log")
 STATUS = os.path.join(HERE, "selfcheck_status.json")
+CLOUD_HB_BRANCH = "cloud-hb"
+CLOUD_HB_PATH = "cloud_heartbeat.json"
+CLOUD_HB_MAX_AGE_HOURS = 24.0
 REPO = os.environ.get("GITHUB_REPOSITORY") or "LaneonX/guadao-monitor"
 TOKEN = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
 
@@ -130,6 +135,30 @@ def parse_cst(s):
         return datetime.fromisoformat(str(s).replace("Z", "+00:00")).astimezone(CST)
     except Exception:
         return None
+
+
+def check_cloud_heartbeat(now):
+    """读 cloud-hb 分支上的云主机 hd_sampling 心跳；超过阈值未更新视为停更。"""
+    if not TOKEN:
+        return {"ok": False, "error": "缺 GH_TOKEN"}
+    try:
+        j = gh_get(f"/repos/{REPO}/contents/{CLOUD_HB_PATH}?ref={CLOUD_HB_BRANCH}")
+        raw = base64.b64decode(j.get("content") or "")
+        hb = json.loads(raw.decode("utf-8"))
+        t = parse_cst(hb.get("updated_at"))
+        if t is None:
+            raise ValueError("updated_at 无法解析")
+        age = (now - t).total_seconds() / 3600.0
+        ok = -0.25 <= age <= CLOUD_HB_MAX_AGE_HOURS
+        return {"ok": bool(ok), "last_seen": t.strftime("%Y-%m-%d %H:%M:%S"),
+                "age_hours": round(age, 1), "max_age_hours": CLOUD_HB_MAX_AGE_HOURS,
+                "host": hb.get("host")}
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {"ok": False, "last_seen": None, "error": "cloud-hb 分支或心跳文件不存在"}
+        return {"ok": False, "last_seen": None, "error": f"HTTP {e.code}"}
+    except Exception as ex:
+        return {"ok": False, "last_seen": None, "error": f"{type(ex).__name__}: {ex}"}
 
 
 def load_core():
@@ -332,6 +361,15 @@ def collect_checks(now, day):
         checks["workflow"] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
         notes.append("节拍检查出错")
 
+    # ---------- 云主机 hd_sampling 心跳 ----------
+    hb = check_cloud_heartbeat(now)
+    checks["cloud_heartbeat"] = hb
+    if not hb.get("ok"):
+        if hb.get("last_seen"):
+            notes.append(f"云主机 hd_sampling 停更：最后心跳 {hb['last_seen']}（{hb.get('age_hours')} 小时前，阈值 {CLOUD_HB_MAX_AGE_HOURS:.0f}h）")
+        else:
+            notes.append(f"云主机 hd_sampling 心跳异常：{hb.get('error') or '无记录'}")
+
     meta = {"label": label, "lv": lv, "wname": wname, "interval": interval,
             "rounds": rounds, "last_cnt": last_cnt, "last_snap_t": last_snap_t}
     return checks, snap, notes, meta
@@ -375,6 +413,8 @@ def attempt_repairs(failed, checks, now, core, interval):
         rep["details"]["workflow"] = (
             f"节拍器缺跳无法由仓库脚本直接修复：{checks.get('workflow', {}).get('error') or '需检查 Cloudflare Worker / Actions 队列'}"
         )
+    if "cloud_heartbeat" in failed:
+        rep["details"]["cloud_heartbeat"] = "云主机 hd_sampling 停更/心跳缺失：GitHub 侧无法直接拉起云主机，需检查云主机 cron（ensure_cron.sh）"
     if "push_config" in failed:
         rep["details"]["push_config"] = "推送配置/Secret 缺失，脚本不能自行修改 Secrets"
     if "silent" in failed:
@@ -419,15 +459,18 @@ def main():
         snap_txt = f"{label}暂无快照"
 
     wf = checks.get("workflow", {})
+    hb = checks.get("cloud_heartbeat", {})
+    hb_txt = f"{hb.get('last_seen')}（{hb.get('age_hours')}小时前）" if hb.get("last_seen") else "无心跳"
     body_lines = [
         f"{day:%m-%d} {lv}档（{wname}）·每{interval}分钟",
         f"采样：{label}{rounds}轮；最新 {snap_txt}",
         f"节拍：{label}22:00–23:00 dispatch {wf.get('last60_dispatch', '-')} 次，最大间隔 {wf.get('last60_max_gap_min', '-')} 分",
+        f"云主机心跳：{hb_txt}",
     ]
     if notes:
         body_lines.append("异常：" + "；".join(notes)[:180])
     else:
-        body_lines.append("三路（采样·节拍·推送）正常，本条即推送实测")
+        body_lines.append("四路（采样·节拍·云主机心跳·推送）正常，本条即推送实测")
     if rep["actions"]:
         body_lines.append("自动修复：" + "；".join(rep["actions"])[:180])
     if rep["unresolved"]:
