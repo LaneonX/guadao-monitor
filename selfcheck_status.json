@@ -1,7 +1,7 @@
 {
- "checked_at": "2026-12-30 09:19:25",
- "run_date": "2026-12-30",
- "target_date": "2026-12-29",
+ "checked_at": "2026-12-31 09:15:30",
+ "run_date": "2026-12-31",
+ "target_date": "2026-12-30",
  "day_ok": false,
  "ok": true,
  "checks": {
@@ -15,40 +15,47 @@
   },
   "sampling": {
    "ok": false,
-   "target_date": "2026-12-29",
+   "target_date": "2026-12-30",
    "level": "A",
    "window_name": "冬促末 7 天（核实下调：CS A 小仓 / Dota B 谨慎）｜CS2 A / Dota2 B",
    "interval_min": 5,
-   "rounds_day": 150,
+   "rounds_day": 139,
    "expected_min": 171,
-   "last_sample": "22:56:44",
-   "due_at": "23:00:44",
-   "overdue_min": 4.3,
+   "last_sample": "22:56:52",
+   "due_at": "23:00:52",
+   "overdue_min": 4.1,
    "fresh_ok": true,
    "snap_match": true,
    "count_ok": false,
-   "last_snapshot": "22:56:44",
+   "last_snapshot": "22:56:52",
    "last_counts": {
     "S": 0,
-    "A": 1,
-    "B": 13,
-    "C": 6,
-    "D": 17,
+    "A": 0,
+    "B": 17,
+    "C": 4,
+    "D": 16,
     "n": 37
    }
   },
   "silent": {
    "ok": true,
-   "target_date": "2026-12-29",
+   "target_date": "2026-12-30",
    "intrusions": []
   },
   "workflow": {
    "ok": true,
-   "target_date": "2026-12-29",
+   "target_date": "2026-12-30",
    "dispatch_runs_day": 180,
    "last60_dispatch": 12,
    "last60_max_gap_min": 5.0,
    "recent_gap_ok": true
+  },
+  "cloud_heartbeat": {
+   "ok": true,
+   "last_seen": "2026-12-30 22:00:04",
+   "age_hours": 11.3,
+   "max_age_hours": 24.0,
+   "host": "hd_sampling"
   },
   "push_live": {
    "ok": true,
@@ -63,11 +70,11 @@
   ],
   "unresolved": [],
   "actions": [
-   "接口探测成功；今日 09:15 已恢复采样（4 分钟前），无需补采"
+   "接口探测成功；今日 09:10 已恢复采样（5 分钟前），无需补采"
   ],
   "details": {
-   "sampling": "接口探测成功：code=200，首页 31 条；今日 09:15 已恢复采样（4 分钟前）"
+   "sampling": "接口探测成功：code=200，首页 46 条；今日 09:10 已恢复采样（5 分钟前）"
   }
  },
- "summary": "挂刀云检日检｜昨日异常·已自动尝试修复｜采样：昨日150轮；最新 22:56，37 条（S0 A1 B13 C6 D17）；节拍：昨日22:00–23:00 dispatch 12 次，最大间隔 5.0 分；异常：昨日只采 150 轮（应≥171）；自动修复：接口探测成功；今日 09:15 已恢复采样（4 分钟前），无需补采；已自动触发修复，下轮云检会复核"
+ "summary": "挂刀云检日检｜昨日异常·已自动尝试修复｜采样：昨日139轮；最新 22:56，37 条（S0 A0 B17 C4 D16）；节拍：昨日22:00–23:00 dispatch 12 次，最大间隔 5.0 分；云主机心跳：2026-12-30 22:00:04（11.3小时前）；异常：昨日只采 139 轮（应≥171）；自动修复：接口探测成功；今日 09:10 已恢复采样（5 分钟前），无需补采；已自动触发修复，下轮云检会复核"
 }
