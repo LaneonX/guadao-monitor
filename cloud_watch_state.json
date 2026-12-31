@@ -1,5 +1,6 @@
 {
- "alerted": false,
- "last_heartbeat": "2026-12-30 21:45:04",
- "checked_at": "2026-12-30 21:48:27"
+ "alerted": true,
+ "last_heartbeat": "2026-12-30 22:00:04",
+ "alerted_at": "2026-12-31 08:50:36",
+ "age_min": 650.5
 }
