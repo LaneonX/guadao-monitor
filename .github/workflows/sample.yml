@@ -41,7 +41,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 云主机心跳监控（停更 >60 分钟自动 Bark 预警）
+      - name: 云主机心跳监控（停更 >24 小时自动 Bark 预警）
         id: cloud_watch
         if: ${{ inputs.test_push != true }}
         env:

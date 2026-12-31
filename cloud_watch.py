@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """云主机 hd_sampling 心跳近实时监控（挂在挂刀采样 workflow 的每 5 分钟 tick 上）。
 
-- 北京时间 08:50–22:59：心跳超过 60 分钟未更新 → Bark 告警（同一次停更只发一次）
+- 北京时间 08:50–22:59：心跳超过 24 小时未更新 → Bark 告警（同一次停更只发一次）
 - 不在采样时段：不新发告警；若之前告警过，恢复后补发“已恢复”
 - 状态写入 cloud_watch_state.json；只在告警/恢复/首次初始化时改文件，避免每 tick 提交
 """
@@ -23,7 +23,7 @@ TOKEN = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").str
 BRANCH = "cloud-hb"
 PATH = "cloud_heartbeat.json"
 STATE = os.path.join(HERE, "cloud_watch_state.json")
-MAX_AGE_MIN = 60.0
+MAX_AGE_MIN = 24 * 60.0
 ALERT_START = dtime(8, 50)
 ALERT_END = dtime(23, 0)
 
@@ -119,8 +119,8 @@ def main():
                     changed = True
             elif active and not state.get("alerted"):
                 notify("云主机 hd_sampling 停更告警",
-                       f"最新心跳 {hb_txt}，已 {age_min:.0f} 分钟未更新（阈值 {MAX_AGE_MIN:.0f} 分钟）。"
-                       "云主机容器可能已停机；容器内 watchdog 无法自行启动外部容器，请查看云主机。")
+                       f"最新心跳 {hb_txt}，已 {age_min / 60:.1f} 小时未更新（阈值 24 小时）。"
+                       "云主机容器可能已休眠或停机；GitHub Actions 主采样链路独立运行，请查看云主机。")
                 state = {"alerted": True, "last_heartbeat": hb_txt,
                          "alerted_at": now.strftime("%Y-%m-%d %H:%M:%S"), "age_min": round(age_min, 1)}
                 changed = True
