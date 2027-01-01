@@ -1,5 +1,6 @@
 {
- "alerted": false,
+ "alerted": true,
  "last_heartbeat": "2026-12-31 12:30:04",
- "recovered_at": "2026-12-31 12:30:34"
+ "alerted_at": "2027-01-01 12:30:33",
+ "age_min": 1440.5
 }
