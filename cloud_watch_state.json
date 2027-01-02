@@ -1,6 +1,1 @@
-{
- "alerted": true,
- "last_heartbeat": "2026-12-31 12:30:04",
- "alerted_at": "2027-01-01 12:30:33",
- "age_min": 1440.5
-}
+{"alerted": false, "retired_at": "2027-01-02", "note": "hd_sampling backup is session-scoped; heartbeat alert retired"}

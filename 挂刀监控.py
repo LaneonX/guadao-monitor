@@ -1530,12 +1530,27 @@ TRACK_HEADER = ["记录日", "检查日", "名称", "品类", "平台", "游戏"
                 "回溯当时折", "回溯跨期折", "回溯买入价",
                 "解冻日价", "解冻日实得", "解冻日收益率", "解冻守价"]
 
-def kline_series(cid, platform="steam", timeout=20, retries=2):
+KLINE_BUDGET_SEC = float(os.environ.get("KLINE_BUDGET_SEC", "90") or 90)
+_KLINE_BUDGET_END = None
+_KLINE_BUDGET_NOTICE = False
+
+def kline_series(cid, platform="steam", timeout=10, retries=1):
     """取日线的 (时间戳ms, 收盘价) 序列；取不到返回 []。
-    超时重试：smis 日线接口偶尔 20s 不响应（2026-11-26 20:28 id=80716 就超时过一次，
-    结果 A 级标的的回溯整行变灰，看着像“没触发”，实际是网络没回来）"""
+    2027-01-02 加固：单轮所有日线请求共享 90 秒时间预算（KLINE_BUDGET_SEC 可覆盖），
+    单次超时 10s、最多重试 1 次；预算用尽就跳过剩余日线，避免上游卡死把整轮采样拖到
+    GitHub Actions 10 分钟超时（2027-01-01 因此有 24 轮被取消、只采到 146 轮）。"""
+    global _KLINE_BUDGET_END, _KLINE_BUDGET_NOTICE
+    if _KLINE_BUDGET_END is None:
+        _KLINE_BUDGET_END = time.monotonic() + KLINE_BUDGET_SEC
     query = "id=%s&platform=%s" % (cid, platform)
     for attempt in range(retries + 1):
+        remain = _KLINE_BUDGET_END - time.monotonic()
+        if remain <= 0.5:
+            if not _KLINE_BUDGET_NOTICE:
+                log("日线时间预算 %.0fs 用尽，跳过剩余日线，下轮继续" % KLINE_BUDGET_SEC)
+                _KLINE_BUDGET_NOTICE = True
+            return []
+        call_timeout = max(0.5, min(timeout, remain))
         try:
             h = auth_headers("GET", "/commodity/history/kline", query, "")
             headers = {
@@ -1550,7 +1565,7 @@ def kline_series(cid, platform="steam", timeout=20, retries=2):
             req = urllib.request.Request(
                 "%s/commodity/history/kline?%s" % (API_BASE, query),
                 headers=headers)
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=call_timeout) as r:
                 _sync_server_date(r.headers.get("Date"))
                 d = json.loads(r.read().decode("utf-8")).get("data") or []
             if not d or len(d) < 3:
@@ -1558,8 +1573,9 @@ def kline_series(cid, platform="steam", timeout=20, retries=2):
             ts, close = d[0], d[4]
             return [(ts[i], close[i]) for i in range(min(len(ts), len(close))) if close[i]]
         except Exception as ex:
-            if attempt < retries:
-                time.sleep(0.8 * (attempt + 1))
+            remain = _KLINE_BUDGET_END - time.monotonic()
+            if attempt < retries and remain > 1.0:
+                time.sleep(min(0.8 * (attempt + 1), max(0.0, remain - 0.5)))
                 continue
             log("日线取不到（跟踪）：id=%s %s" % (cid, type(ex).__name__))
             return []

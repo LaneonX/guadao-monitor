@@ -138,9 +138,12 @@ def parse_cst(s):
 
 
 def check_cloud_heartbeat(now):
-    """读 cloud-hb 分支上的云主机 hd_sampling 心跳；超过阈值未更新视为停更。"""
-    if not TOKEN:
-        return {"ok": False, "error": "缺 GH_TOKEN"}
+    """读 cloud-hb 上的 hd_sampling 备机心跳，仅记录，不作为告警/失败项。
+
+    2027-01-02 更正：hd_sampling 所在容器随会话启停，每次重启根文件系统重置、只保留
+    /home/user；它无法常驻，也就不再是 24 小时在线的云端主采样（主采样是 GitHub Actions）。
+    因此心跳只会随容器休眠自然变老，不能再用 24h 阈值报“故障”。
+    """
     try:
         j = gh_get(f"/repos/{REPO}/contents/{CLOUD_HB_PATH}?ref={CLOUD_HB_BRANCH}")
         raw = base64.b64decode(j.get("content") or "")
@@ -149,17 +152,22 @@ def check_cloud_heartbeat(now):
         if t is None:
             raise ValueError("updated_at 无法解析")
         age = (now - t).total_seconds() / 3600.0
-        ok = -0.25 <= age <= CLOUD_HB_MAX_AGE_HOURS
-        return {"ok": bool(ok), "last_seen": t.strftime("%Y-%m-%d %H:%M:%S"),
-                "age_hours": round(age, 1), "max_age_hours": CLOUD_HB_MAX_AGE_HOURS,
-                "host": hb.get("host")}
+        return {"ok": True, "informational": True,
+                "last_seen": t.strftime("%Y-%m-%d %H:%M:%S"),
+                "age_hours": round(age, 1), "max_age_hours": None,
+                "host": hb.get("host"),
+                "note": "备机容器随会话启停，心跳仅记录，不作告警"}
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            return {"ok": False, "last_seen": None, "error": "cloud-hb 分支或心跳文件不存在"}
-        return {"ok": False, "last_seen": None, "error": f"HTTP {e.code}"}
+            return {"ok": True, "informational": True, "last_seen": None,
+                    "error": "cloud-hb 分支或心跳文件不存在",
+                    "note": "备机容器随会话启停，心跳仅记录，不作告警"}
+        return {"ok": True, "informational": True, "last_seen": None,
+                "error": f"HTTP {e.code}", "note": "备机容器随会话启停，心跳仅记录，不作告警"}
     except Exception as ex:
-        return {"ok": False, "last_seen": None, "error": f"{type(ex).__name__}: {ex}"}
-
+        return {"ok": True, "informational": True, "last_seen": None,
+                "error": f"{type(ex).__name__}: {ex}",
+                "note": "备机容器随会话启停，心跳仅记录，不作告警"}
 
 def load_core():
     spec = importlib.util.spec_from_file_location("guadao_core", os.path.join(HERE, "挂刀监控.py"))
@@ -364,11 +372,6 @@ def collect_checks(now, day):
     # ---------- 云主机 hd_sampling 心跳 ----------
     hb = check_cloud_heartbeat(now)
     checks["cloud_heartbeat"] = hb
-    if not hb.get("ok"):
-        if hb.get("last_seen"):
-            notes.append(f"云主机 hd_sampling 停更：最后心跳 {hb['last_seen']}（{hb.get('age_hours')} 小时前，阈值 {CLOUD_HB_MAX_AGE_HOURS:.0f}h）")
-        else:
-            notes.append(f"云主机 hd_sampling 心跳异常：{hb.get('error') or '无记录'}")
 
     meta = {"label": label, "lv": lv, "wname": wname, "interval": interval,
             "rounds": rounds, "last_cnt": last_cnt, "last_snap_t": last_snap_t}
@@ -413,8 +416,6 @@ def attempt_repairs(failed, checks, now, core, interval):
         rep["details"]["workflow"] = (
             f"节拍器缺跳无法由仓库脚本直接修复：{checks.get('workflow', {}).get('error') or '需检查 Cloudflare Worker / Actions 队列'}"
         )
-    if "cloud_heartbeat" in failed:
-        rep["details"]["cloud_heartbeat"] = "云主机 hd_sampling 停更/心跳缺失：GitHub 侧无法直接拉起云主机，需检查云主机 cron（ensure_cron.sh）"
     if "push_config" in failed:
         rep["details"]["push_config"] = "推送配置/Secret 缺失，脚本不能自行修改 Secrets"
     if "silent" in failed:
@@ -465,12 +466,12 @@ def main():
         f"{day:%m-%d} {lv}档（{wname}）·每{interval}分钟",
         f"采样：{label}{rounds}轮；最新 {snap_txt}",
         f"节拍：{label}22:00–23:00 dispatch {wf.get('last60_dispatch', '-')} 次，最大间隔 {wf.get('last60_max_gap_min', '-')} 分",
-        f"云主机心跳：{hb_txt}",
+        f"云主机备机心跳（仅记录，容器随会话启停）：{hb_txt}",
     ]
     if notes:
         body_lines.append("异常：" + "；".join(notes)[:180])
     else:
-        body_lines.append("四路（采样·节拍·云主机心跳·推送）正常，本条即推送实测")
+        body_lines.append("主链路三路（采样·节拍·推送）正常，本条即推送实测")
     if rep["actions"]:
         body_lines.append("自动修复：" + "；".join(rep["actions"])[:180])
     if rep["unresolved"]:
